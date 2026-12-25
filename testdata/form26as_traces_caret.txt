@@ -1,0 +1,19 @@
+TRACES^Annual Tax Statement^Form 26AS
+Financial Year^2024-25^Assessment Year^2025-26
+PAN^ABCDE1234F^Name^Sample Taxpayer
+
+PART A - Details of Tax Deducted at Source
+Sr. No.^Name of Deductor^TAN of Deductor^Total Amount Paid / Credited^Total Tax Deducted^Total TDS Deposited
+1^Acme India Pvt. Ltd.^BLRA12345B^2750000.00^512000.00^512000.00
+^1^192^31-Mar-2025^F^31-Mar-2025^2750000.00^512000.00^512000.00
+2^State Bank of India^MUMS12345A^48000.00^4800.00^4800.00
+^1^194A^30-Sep-2024^F^15-Oct-2024^24000.00^2400.00^2400.00
+^2^194A^31-Mar-2025^F^15-Apr-2025^24000.00^2400.00^2400.00
+3^HDFC Bank Savings Account^MUMH54321C^15000.00^0.00^0.00
+4^Infosys Limited^BLRI99999D^12000.00^1200.00^1200.00
+^1^194^15-Nov-2024^F^01-Dec-2024^12000.00^1200.00^1200.00
+5^PPFAS Mutual Fund^MUMP77777E^8000.00^800.00^800.00
+^1^194K^20-Feb-2025^F^07-Mar-2025^8000.00^800.00^800.00
+
+PART B - Details of Tax Collected at Source
+No Transactions Present

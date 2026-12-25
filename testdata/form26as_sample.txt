@@ -1,0 +1,25 @@
+TRACES — Annual Tax Statement
+FORM 26AS (See Rule 31AB / Section 203AA)
+Financial Year: 2024-25          Assessment Year: 2025-26
+Permanent Account Number (PAN): ABCDE1234F
+
+PART A - Details of Tax Deducted at Source
+
+Sr. No.   Name of Deductor             TAN of Deductor   Total Amount Paid / Credited   Total Tax Deducted   Total TDS Deposited
+1         Acme India Pvt. Ltd.         BLRA12345B                       27,50,000.00           5,12,000.00            5,12,000.00
+          1     192     31-Mar-2025    F                                27,50,000.00           5,12,000.00            5,12,000.00
+
+2         State Bank of India          MUMS12345A                          48,000.00              4,800.00               4,800.00
+          1     194A    30-Sep-2024    F                                   24,000.00              2,400.00               2,400.00
+          2     194A    31-Mar-2025    F                                   24,000.00              2,400.00               2,400.00
+
+3         HDFC Bank Savings Account    MUMH54321C                          15,000.00                  0.00                   0.00
+
+4         Infosys Limited              BLRI99999D                          12,000.00              1,200.00               1,200.00
+          1     194     15-Nov-2024    F                                   12,000.00              1,200.00               1,200.00
+
+5         PPFAS Mutual Fund            MUMP77777E                           8,000.00                800.00                 800.00
+          1     194K    20-Feb-2025    F                                    8,000.00                800.00                 800.00
+
+PART B - Details of Tax Collected at Source
+No Transactions Present

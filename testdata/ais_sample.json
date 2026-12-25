@@ -1,0 +1,75 @@
+{
+  "financialYear": "2024-25",
+  "assessmentYear": "2025-26",
+  "aisData": {
+    "sftDetails": [
+      {
+        "infoCode": "SFT-016",
+        "infoCat": "Interest from savings bank",
+        "infoDesc": "Interest received from savings account",
+        "sourceName": "HDFC Bank Ltd.",
+        "sourceTan": "MUMH54321C",
+        "reportedAmt": 15000
+      },
+      {
+        "infoCode": "SFT-016",
+        "infoCat": "Interest from deposit",
+        "infoDesc": "Interest from term deposit (FD)",
+        "sourceName": "State Bank of India",
+        "sourceTan": "MUMS12345A",
+        "reportedAmt": 48000
+      },
+      {
+        "infoCode": "SFT-015",
+        "infoCat": "Dividend",
+        "infoDesc": "Dividend paid by company",
+        "sourceName": "Infosys Limited",
+        "sourceTan": "BLRI99999D",
+        "reportedAmt": 12000
+      }
+    ],
+    "tdsTcsDetails": [
+      {
+        "infoCode": "TDS-192",
+        "infoCat": "Salary",
+        "infoDesc": "Salary paid by employer",
+        "sourceName": "Acme India Pvt. Ltd.",
+        "sourceTan": "BLRA12345B",
+        "reportedAmt": 2750000,
+        "tdsDeducted": 512000
+      },
+      {
+        "infoCode": "TDS-194A",
+        "infoCat": "Interest from deposit",
+        "infoDesc": "Interest other than interest on securities",
+        "sourceName": "State Bank of India",
+        "sourceTan": "MUMS12345A",
+        "date": "31-Mar-2025",
+        "reportedAmt": 48000,
+        "tdsDeducted": 4800,
+        "tdsDeposited": 4800
+      },
+      {
+        "infoCode": "TDS-194",
+        "infoCat": "Dividend",
+        "infoDesc": "Dividend distribution",
+        "sourceName": "Infosys Limited",
+        "sourceTan": "BLRI99999D",
+        "date": "15-Nov-2024",
+        "reportedAmt": 12000,
+        "tdsDeducted": 1200,
+        "tdsDeposited": 1200
+      }
+    ]
+  },
+  "tisDetails": [
+    {
+      "infoCat": "Interest from savings bank",
+      "derivedValue": 15000
+    },
+    {
+      "infoCat": "Interest from deposit",
+      "derivedValue": 48000
+    }
+  ]
+}

@@ -1,0 +1,10 @@
+FORM NO. 12BA
+Statement showing particulars of perquisites, other fringe benefits or amenities
+Name and address of the Employer: Acme India Pvt. Ltd.
+TAN of the Deductor: BLRA12345B
+Financial Year: 2024-25
+
+Sr. No.   Nature of perquisites                               Value of perquisite (Rs.)
+1.        Accommodation                                                          0.00
+12.       Stock option / specified security (RSU vest)                    3,50,000.00
+Total value of perquisites                                                3,50,000.00

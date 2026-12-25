@@ -1,0 +1,22 @@
+FORM NO. 16
+PART A
+Certificate under section 203 of the Income-tax Act, 1961 for Tax Deducted at Source on Salary
+Name and address of the Employer        Name and address of the Employee
+Acme India Pvt. Ltd.                    Sample Taxpayer
+TAN of the Deductor: BLRA12345B         PAN of the Employee: ABCDE1234F
+Assessment Year: 2025-26
+
+Summary of amount paid/credited and tax deducted at source
+Total (Rs.)                    27,50,000.00      5,12,000.00      5,12,000.00
+
+PART B (Annexure)
+1. Gross Salary
+  (a) Salary as per provisions contained in section 17(1)                  24,00,000.00
+  (b) Value of perquisites under section 17(2) (as per Form No. 12BA)            0.00
+  (c) Profits in lieu of salary under section 17(3)                              0.00
+2. Total amount of exemption claimed under section 10                       1,20,000.00
+4. Deductions under section 16
+  (a) Standard deduction under section 16(ia)                                 75,000.00
+  (b) Entertainment allowance under section 16(ii)                                 0.00
+  (c) Tax on employment under section 16(iii)                                  2,400.00
+10. Aggregate of deductible amount under Chapter VI-A                       1,50,000.00

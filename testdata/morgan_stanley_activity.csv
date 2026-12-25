@@ -1,0 +1,11 @@
+Morgan Stanley at Work - Statement of Account
+Account Holder: Sample Taxpayer
+Currency: USD
+
+Activity Date,Activity Type,Symbol,Description,Order Number,Quantity,Execution Price,Gross Amount,Fees,Tax Withheld,Net Amount
+05/15/2024,RSU Release,AAPL,Apple Inc. RSU Vest,REL-1001,10,$189.72,"$1,897.20",$0.00,$0.00,"$1,897.20"
+09/12/2024,Dividend,AAPL,Apple Inc. Cash Dividend,,0,$0.00,$25.00,$0.00,$6.25,$18.75
+11/15/2024,Sale,AAPL,Apple Inc. Market Sale,ORD-2002,-4,$225.00,$900.00,$2.25,$0.00,$897.75
+12/12/2024,Dividend,AAPL,Apple Inc. Cash Dividend,,0,$0.00,$30.00,$0.00,$0.00,$30.00
+12/12/2024,Withholding Tax,AAPL,Non-Resident Tax Withholding,,0,$0.00,$0.00,$0.00,$7.50,($7.50)
+12/16/2024,Wire Transfer,AAPL,Outbound Wire Disbursement,,0,$0.00,$897.75,$0.00,$0.00,($897.75)

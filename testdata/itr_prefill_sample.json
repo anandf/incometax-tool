@@ -1,0 +1,73 @@
+{
+  "ITR": {
+    "ITR2": {
+      "Form_ITR2": {
+        "AssessmentYear": "2025"
+      },
+      "ScheduleS": {
+        "Salaries": [
+          {
+            "NameOfEmployer": "Acme India Pvt. Ltd.",
+            "TANofEmployer": "BLRA12345B",
+            "Salarys": {
+              "GrossSalary": 2750000,
+              "Salary": 2400000,
+              "ValueOfPerquisites": 350000,
+              "ProfitsinLieuOfSalary": 0
+            }
+          }
+        ],
+        "AllwncExemptUs10": {
+          "TotalAllwncExemptUs10": 120000
+        },
+        "DeductionUs16ia": 75000,
+        "EntertainmentAlw16ii": 0,
+        "ProfessionalTaxUs16iii": 2400
+      },
+      "ScheduleOS": {
+        "IncOthThanOwnRaceHorse": {
+          "IntrstFrmSavngBank": 15000,
+          "IntrstFrmTermDeposit": 60000,
+          "DividendGross": 12000
+        }
+      },
+      "UsrDeductUndChapVIA": {
+        "TotalChapVIADeductions": 150000
+      },
+      "TDSonSalaries": {
+        "TDSonSalary": [
+          {
+            "EmployerOrDeductorOrCollectDetl": {
+              "TAN": "BLRA12345B",
+              "EmployerOrDeductorOrCollecterName": "Acme India Pvt. Ltd."
+            },
+            "IncChrgSal": 2552600,
+            "TotalTDSSal": 512000
+          }
+        ]
+      },
+      "TDSonOthThanSals": {
+        "TDSonOthThanSal": [
+          {
+            "EmployerOrDeductorOrCollectDetl": {
+              "TAN": "MUMS12345A",
+              "EmployerOrDeductorOrCollecterName": "State Bank of India"
+            },
+            "TDSDeductedSec": "194A",
+            "AmtForTaxDeduct": 48000,
+            "TotalTDSOnOthThanSal": 4800
+          },
+          {
+            "EmployerOrDeductorOrCollectDetl": {
+              "TAN": "BLRI99999D",
+              "EmployerOrDeductorOrCollecterName": "Infosys Limited"
+            },
+            "TDSDeductedSec": "194",
+            "AmtForTaxDeduct": 12000,
+            "TotalTDSOnOthThanSal": 1200
+          }
+        ]
+      }
+    }
+  }
+}
