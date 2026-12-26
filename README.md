@@ -312,8 +312,23 @@ List registered foreign broker adapters and ITR workbook sections (with executio
 
 ---
 
-### `fetch-rates` & `lookup`
-Manage and inspect the locally cached historical SBI USD TT Buying rates CSV (auto-refreshed every 24 hours from [`sahilgupta/sbi-fx-ratekeeper`](https://github.com/sahilgupta/sbi-fx-ratekeeper)).
+### `download-rates`, `fetch-rates` & `lookup`
+Download SBI TT Buying rates (`TT BR`) for the current (or specified) Indian Financial Year (`Apr 1 – Mar 31`) to a clean CSV (`Date,TT Buying Rate`), and manage/inspect the locally cached historical rates CSV (auto-refreshed every 24 hours from [`sahilgupta/sbi-fx-ratekeeper`](https://github.com/sahilgupta/sbi-fx-ratekeeper)).
+
+#### `download-rates` Flags
+
+| Flag | Default | Description |
+| --- | --- | --- |
+| `-o` | `sbi_ttbr_<CCY>_<FY>.csv` | Output CSV file path (e.g. `sbi_ttbr_USD_FY2026-27.csv`) |
+| `--fy` | *(current FY)* | Indian Financial Year (e.g. `FY2026-27`, `2026-27`, `2026`) |
+| `--currency` | `USD` | 3-letter ISO currency code (e.g. `USD`, `EUR`, `GBP`) |
+| `--include-prior-month` | `false` | Start on March 1 of the preceding year (for Rule 115 / April 1 fallback lookups) |
+| `--rates-file` | *(empty)* | Local SBI rates CSV to filter offline instead of downloading |
+| `--rates-url` | `sahilgupta/sbi-fx-ratekeeper` URL | Override download URL for SBI rates CSV |
+| `--cache-dir` | `~/.cache/incometax-tool` | Override directory for cached SBI rates CSV |
+| `--use-cache` | `false` | Reuse fresh (`<24h`) cached CSV instead of forcing a fresh download |
+
+#### `fetch-rates` & `lookup` Flags
 
 | Command | Flags |
 | --- | --- |
@@ -321,9 +336,48 @@ Manage and inspect the locally cached historical SBI USD TT Buying rates CSV (au
 | `lookup` | `--date YYYY-MM-DD` *(required)*, `--rule115`, `--rates-file`, `--rates-url`, `--cache-dir` |
 
 ```bash
+./incometax-tool download-rates                              # Current FY USD -> sbi_ttbr_USD_FY<YYYY-YY>.csv
+./incometax-tool download-rates --fy 2025-26 --include-prior-month -o sbi_fy2526.csv
+./incometax-tool download-rates --currency EUR --fy 2025-26
 ./incometax-tool fetch-rates
 ./incometax-tool lookup --date 2025-04-15
 ./incometax-tool lookup --date 2025-04-15 --rule115
+```
+
+---
+
+### `form44`
+Generate **Form 44** (**Rule 76, Income-tax Rules, 2026**) Foreign Tax Credit (**Part B**) and Foreign Tax Refund (**Part C**) Excel sheets & JSON from foreign broker CSV/XLSX exports (E\*TRADE, Fidelity, Charles Schwab, Morgan Stanley / Shareworks, Form 1042-S, generic CSV/XLSX) or directly from an `incometax-tool` `.xlsx` workbook (`Dividends` and `Transactions` tabs). Uses **Rule 76 preceding-month-end SBI TTBR** rates and DTAA treaty caps.
+
+| Flag | Default | Description |
+| --- | --- | --- |
+| `-i` / positional args | *(required unless `--workbook` / `--init-template` / `--fetch-rates`)* | Input CSV/XLSX file(s) (comma-separated, repeatable, or positional) |
+| `--workbook` | *(empty)* | Existing ITR `.xlsx` workbook to embed Form 44 sheets into (`Form 44 - Part A`, `Form 44 - Part B FTC`, `Form 44 - Part C Refunds`, `Form 44 - Audit Trail`, `Form 44 - Warnings`) without disturbing existing tabs; also used as input if no other files are passed |
+| `--append` | `false` | Append/update Form 44 sheets inside existing `-o` workbook instead of overwriting |
+| `-o`, `--output` | `form44_prefill_<tax-year>.xlsx` | Output Excel path |
+| `--json-out` | `<output-stem>.json` | Output JSON path (`none` to disable) |
+| `--tax-year` | *(current FY)* | Indian Tax Year (`YYYY-YY`, e.g. `2025-26`) |
+| `--format` | `auto` | `auto`, `generic`, `etrade`, `fidelity`, `schwab`, `morganstanley`, `1042s` |
+| `--rates` | *(auto-cache)* | Local SBI TTBR CSV file (auto-checks `~/.cache/incometax-tool/SBI_REFERENCE_RATES_<CCY>.csv` if omitted) |
+| `--fetch-rates` | `false` | Download fresh SBI TTBR CSV before running |
+| `--currency` | `USD` | Default foreign currency code |
+| `--indian-tax-rate` | `0` | Effective Indian tax rate (%) for slab-taxed foreign income |
+| `--total-indian-tax`, `--total-taxable-income` | `0` | Compute effective Indian tax rate automatically |
+| `--ltcg-rate`, `--stcg-rate` | `0` | Override Indian tax rate (%) for LTCG / STCG |
+| `--dtaa-cap` | `true` | Cap eligible FTC at applicable DTAA treaty rate |
+| `--include-out-of-year` | `false` | Include events outside `--tax-year` |
+| `--refunds` | *(empty)* | Optional CSV/XLSX for Part C foreign tax refund disclosures |
+| `--profile` | *(empty)* | Optional JSON file with Part A taxpayer profile & rates |
+| `--init-template` | *(empty)* | Create a starter Form 44 `.xlsx` or `.csv` template and exit |
+
+```bash
+# Standalone Form 44 workbook + JSON from broker exports
+./incometax-tool form44 --tax-year 2024-25 --rates sbi_ttbr_FY2024-25.csv \
+  --indian-tax-rate 30 -o form44_2425.xlsx fidelity_history.csv morgan_stanley_activity.csv
+
+# Embed Form 44 sheets directly into an existing incometax-tool workbook
+./incometax-tool form44 --workbook my_itr.xlsx --tax-year 2024-25 \
+  --rates sbi_ttbr_FY2024-25.csv --indian-tax-rate 30
 ```
 
 ---

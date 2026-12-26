@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/anandf/incometax-tool/cmd"
 	"github.com/anandf/incometax-tool/internal/brokers"
 	"github.com/anandf/incometax-tool/internal/config"
 	"github.com/anandf/incometax-tool/internal/itrform"
@@ -59,17 +60,25 @@ func main() {
 		err = runBrokers()
 	case "sections":
 		err = runSections()
+	case "download-rates":
+		err = runDownloadRates(args)
 	case "fetch-rates":
 		err = runFetchRates(args)
 	case "lookup":
 		err = runLookup(args)
+	case "form44":
+		_, err = cmd.Dispatch(sub, args)
 	case "-h", "--help", "help":
 		printUsage()
 		return
 	default:
-		fmt.Fprintf(os.Stderr, "Unknown command: %s\n\n", sub)
-		printUsage()
-		os.Exit(2)
+		var handled bool
+		handled, err = cmd.Dispatch(sub, args)
+		if !handled {
+			fmt.Fprintf(os.Stderr, "Unknown command: %s\n\n", sub)
+			printUsage()
+			os.Exit(2)
+		}
 	}
 
 	if err != nil {
@@ -92,9 +101,11 @@ Commands:
   convert       Compute all active sections (Excel + optional ITR-1..ITR-4 JSON export)
   verify        Offline verification of an ITR-1..ITR-4 JSON (AY rules, workbook reconciliation, optional CBDT schema)
   brokers       List supported foreign broker export adapters
-  sections      List registered ITR workbook sections and currency mode
-  fetch-rates   Download/refresh the cached historical SBI USD TT Buying rates CSV
-  lookup        Look up the SBI TT Buying rate for a single date
+  sections        List registered ITR workbook sections and currency mode
+  download-rates  Download SBI TT Buying rates for the current (or specified) Financial Year to a CSV file
+  fetch-rates     Download/refresh the cached historical SBI USD TT Buying rates CSV
+  lookup          Look up the SBI TT Buying rate for a single date
+  form44          Generate Form 44 (Rule 76 Foreign Tax Credit) Excel sheets & JSON from broker CSVs, 1042-S, or ITR workbooks
 
 Run "incometax-tool <command> -h" for command-specific flags.`)
 }
@@ -529,6 +540,72 @@ func runVerify(args []string) error {
 	}
 	fmt.Printf("Result: FAIL (%d error(s), %d warning(s), %d info)\n", errs, warns, infos)
 	return fmt.Errorf("verification failed with %d error(s)", errs)
+}
+
+func runDownloadRates(args []string) error {
+	fs := flag.NewFlagSet("download-rates", flag.ExitOnError)
+	outPath := fs.String("o", "", "Output CSV file path (default: sbi_ttbr_<CCY>_<FY>.csv)")
+	fyRaw := fs.String("fy", "", "Indian Financial Year (e.g. FY2026-27, 2026-27); defaults to current FY")
+	currency := fs.String("currency", "USD", "3-letter currency code (e.g. USD, EUR, GBP)")
+	includePriorMonth := fs.Bool("include-prior-month", false, "Include preceding March (for Rule 115 / April 1 fallback lookups)")
+	ratesFile := fs.String("rates-file", "", "Optional local SBI rates CSV file to filter offline instead of downloading")
+	ratesURL := fs.String("rates-url", "", "Override download URL for SBI rates CSV")
+	cacheDir := fs.String("cache-dir", "", "Override directory for cached SBI rates CSV")
+	useCache := fs.Bool("use-cache", false, "Reuse fresh (<24h) cached CSV instead of forcing a fresh download")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+
+	fy, err := sbirates.ParseFY(*fyRaw, time.Now())
+	if err != nil {
+		return err
+	}
+	ccy, defaultURL, err := sbirates.RatesURLForCurrency(*currency)
+	if err != nil {
+		return err
+	}
+	resolvedURL := strings.TrimSpace(*ratesURL)
+	if resolvedURL == "" {
+		resolvedURL = defaultURL
+	}
+
+	startDate := fy.StartDate()
+	endDate := fy.EndDate()
+	if *includePriorMonth {
+		startDate = startDate.AddDate(0, -1, 0)
+	}
+
+	resolvedOut := strings.TrimSpace(*outPath)
+	if resolvedOut == "" {
+		resolvedOut = fmt.Sprintf("sbi_ttbr_%s_%s.csv", ccy, fy.Slug())
+	}
+
+	store, err := sbirates.LoadOrFetch(sbirates.FetchOptions{
+		RatesFile: *ratesFile,
+		RatesURL:  resolvedURL,
+		CacheDir:  *cacheDir,
+		Refresh:   !*useCache,
+		WarnFunc: func(msg string) {
+			fmt.Fprintln(os.Stderr, msg)
+		},
+	})
+	if err != nil {
+		return err
+	}
+
+	count, err := store.ExportCSVFile(resolvedOut, startDate, endDate)
+	if err != nil {
+		return err
+	}
+	entries := store.EntriesInRange(startDate, endDate)
+
+	fmt.Printf("Saved %d SBI %s TT Buying rates for %s -> %s\n", count, ccy, fy.Display(), resolvedOut)
+	fmt.Printf("  Requested range: %s to %s\n", startDate.Format("2006-01-02"), endDate.Format("2006-01-02"))
+	if len(entries) > 0 {
+		fmt.Printf("  Exported range:  %s to %s\n", entries[0].Date.Format("2006-01-02"), entries[len(entries)-1].Date.Format("2006-01-02"))
+	}
+	fmt.Printf("  Source:          %s\n", store.Source)
+	return nil
 }
 
 func runFetchRates(args []string) error {

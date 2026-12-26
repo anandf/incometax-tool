@@ -36,7 +36,8 @@ GOPROXY=off GOSUMDB=off go mod tidy
 
 | Path | Responsibility |
 | --- | --- |
-| [cmd/incometax-tool/main.go](cmd/incometax-tool/main.go) | CLI entrypoint and subcommands: `template`, `wizard`, `detect-form`, `import`, `convert`, `verify`, `brokers`, `sections`, `fetch-rates`, `lookup`. |
+| [cmd/incometax-tool/main.go](cmd/incometax-tool/main.go) | CLI entrypoint and subcommands: `template`, `wizard`, `detect-form`, `import`, `convert`, `verify`, `brokers`, `sections`, `download-rates`, `fetch-rates`, `lookup`, `form44`. |
+| `cmd/` | `root.go` shared helpers & `Dispatch()`, plus `form44*.go` (Rule 76 Foreign Tax Credit Excel/JSON generator & parsers, stdlib `flag` only). |
 | `internal/model/` | Canonical data structs shared across brokers, taxdocs, templates, and sections (`model.go`). |
 | `internal/config/` | Sheet names, Excel column header mappings, JSON config overrides, and `NormalizeHeader` (`config.go`). |
 | `internal/sbirates/` | SBI USD TT Buying rate store, 24h CSV cache (`~/.cache/incometax-tool/SBI_REFERENCE_RATES_USD.csv`), offline CSV loading, Rule 115 / exact-date lookup, and prior-business-day fallback (`MaxFallbackDays = 15`). |

@@ -196,3 +196,174 @@ func TestLoadOrFetch_CacheRefreshAndStaleFallback(t *testing.T) {
 		t.Fatalf("expected 1 rate from stale cache, got %d", s4.Count())
 	}
 }
+
+func TestCurrentFYAndParseFY(t *testing.T) {
+	if got := CurrentFY(date("2026-04-01")); got.Display() != "FY 2026-27" || got.Slug() != "FY2026-27" {
+		t.Fatalf("2026-04-01: got %+v", got)
+	}
+	if got := CurrentFY(date("2026-12-25")); got.Display() != "FY 2026-27" {
+		t.Fatalf("2026-12-25: got %+v", got)
+	}
+	if got := CurrentFY(date("2026-03-31")); got.Display() != "FY 2025-26" {
+		t.Fatalf("2026-03-31: got %+v", got)
+	}
+	if got := CurrentFY(date("2027-01-15")); got.Display() != "FY 2026-27" {
+		t.Fatalf("2027-01-15: got %+v", got)
+	}
+
+	now := date("2026-12-25")
+	valid := []struct {
+		raw   string
+		start int
+		end   int
+	}{
+		{"", 2026, 2027},
+		{"   ", 2026, 2027},
+		{"FY2025-26", 2025, 2026},
+		{"FY 2025-26", 2025, 2026},
+		{"FY2025-2026", 2025, 2026},
+		{"2024-25", 2024, 2025},
+		{"2024-2025", 2024, 2025},
+		{"2024", 2024, 2025},
+		{"2025–26", 2025, 2026},
+	}
+	for _, tc := range valid {
+		fy, err := ParseFY(tc.raw, now)
+		if err != nil {
+			t.Errorf("ParseFY(%q) unexpected error: %v", tc.raw, err)
+			continue
+		}
+		if fy.StartYear != tc.start || fy.EndYear != tc.end {
+			t.Errorf("ParseFY(%q) = %+v, want %d-%d", tc.raw, fy, tc.start, tc.end)
+		}
+		if !fy.StartDate().Equal(date(strconv4(tc.start) + "-04-01")) || !fy.EndDate().Equal(date(strconv4(tc.end) + "-03-31")) {
+			t.Errorf("ParseFY(%q) unexpected boundaries: %s..%s", tc.raw, fy.StartDate(), fy.EndDate())
+		}
+	}
+
+	for _, bad := range []string{"abc", "2024-26", "1999-00", "2024-25-26", "2025-xx"} {
+		if _, err := ParseFY(bad, now); err == nil {
+			t.Errorf("ParseFY(%q) expected error, got nil", bad)
+		}
+	}
+}
+
+func strconv4(y int) string {
+	return time.Date(y, 1, 1, 0, 0, 0, 0, time.UTC).Format("2006")
+}
+
+func TestRatesURLForCurrency(t *testing.T) {
+	ccy, url, err := RatesURLForCurrency("")
+	if err != nil || ccy != "USD" || url != DefaultRatesURL {
+		t.Fatalf("default currency: ccy=%q url=%q err=%v", ccy, url, err)
+	}
+	ccy, url, err = RatesURLForCurrency(" eur ")
+	if err != nil || ccy != "EUR" || !strings.HasSuffix(url, "/SBI_REFERENCE_RATES_EUR.csv") {
+		t.Fatalf("eur currency: ccy=%q url=%q err=%v", ccy, url, err)
+	}
+	for _, bad := range []string{"US", "USDD", "12A", "U$D"} {
+		if _, _, err := RatesURLForCurrency(bad); err == nil {
+			t.Errorf("RatesURLForCurrency(%q) expected error, got nil", bad)
+		}
+	}
+}
+
+func TestExportCSVFile_FYRangeAndRoundTrip(t *testing.T) {
+	sample := `DATE,PDF FILE,TT BUY,TT SELL
+2024-02-29 09:00,https://example.com/1.pdf,82.05,83.75
+2024-03-28 09:00,https://example.com/2.pdf,82.55,84.25
+2024-03-29 09:00,https://example.com/3.pdf,0,0
+2024-04-30 09:00,https://example.com/4.pdf,82.65,84.35
+2025-03-28 09:00,https://example.com/5.pdf,84.90,86.60
+2025-04-15 09:00,https://example.com/6.pdf,85.15,86.85
+`
+	store, err := LoadFromReader(strings.NewReader(sample), "sample.csv")
+	if err != nil {
+		t.Fatalf("LoadFromReader failed: %v", err)
+	}
+
+	tmpDir := t.TempDir()
+	fy := FinancialYear{StartYear: 2024, EndYear: 2025}
+	outPath := filepath.Join(tmpDir, "fy2425.csv")
+
+	count, err := store.ExportCSVFile(outPath, fy.StartDate(), fy.EndDate())
+	if err != nil {
+		t.Fatalf("ExportCSVFile failed: %v", err)
+	}
+	if count != 2 {
+		t.Fatalf("expected 2 entries in FY 2024-25, got %d", count)
+	}
+
+	data, err := os.ReadFile(outPath)
+	if err != nil {
+		t.Fatalf("ReadFile failed: %v", err)
+	}
+	want := "Date,TT Buying Rate\n2024-04-30,82.6500\n2025-03-28,84.9000\n"
+	if string(data) != want {
+		t.Fatalf("exported CSV mismatch:\ngot:\n%s\nwant:\n%s", string(data), want)
+	}
+
+	// Round-trip through LoadFromFile + Lookup.
+	loaded, err := LoadFromFile(outPath)
+	if err != nil {
+		t.Fatalf("LoadFromFile round-trip failed: %v", err)
+	}
+	res, err := loaded.Lookup(date("2025-03-28"), ModeExactDate)
+	if err != nil || res.Rate != 84.90 {
+		t.Fatalf("round-trip Lookup failed: res=%+v err=%v", res, err)
+	}
+
+	// Include prior month (starts 2024-03-01) adds 2024-03-28 while still skipping zero-rate 2024-03-29 and 2024-02-29.
+	r115Path := filepath.Join(tmpDir, "fy2425_r115.csv")
+	count, err = store.ExportCSVFile(r115Path, fy.StartDate().AddDate(0, -1, 0), fy.EndDate())
+	if err != nil || count != 3 {
+		t.Fatalf("prior-month export failed: count=%d err=%v", count, err)
+	}
+
+	// Empty range returns error and leaves no file.
+	emptyPath := filepath.Join(tmpDir, "empty.csv")
+	emptyFY := FinancialYear{StartYear: 2022, EndYear: 2023}
+	if _, err := store.ExportCSVFile(emptyPath, emptyFY.StartDate(), emptyFY.EndDate()); err == nil {
+		t.Fatal("expected error for empty FY range")
+	}
+	if _, err := os.Stat(emptyPath); !os.IsNotExist(err) {
+		t.Fatalf("expected empty.csv not to be created, stat err=%v", err)
+	}
+}
+
+func TestLoadOrFetch_SeparateCurrencyCache(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/SBI_REFERENCE_RATES_USD.csv":
+			_, _ = w.Write([]byte("DATE,TT BUY\n2025-04-02,85.00\n"))
+		case "/SBI_REFERENCE_RATES_EUR.csv":
+			_, _ = w.Write([]byte("DATE,TT BUY\n2025-04-02,92.50\n"))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+
+	cacheDir := t.TempDir()
+	usd, err := LoadOrFetch(FetchOptions{RatesURL: srv.URL + "/SBI_REFERENCE_RATES_USD.csv", CacheDir: cacheDir})
+	if err != nil {
+		t.Fatalf("USD fetch failed: %v", err)
+	}
+	eur, err := LoadOrFetch(FetchOptions{RatesURL: srv.URL + "/SBI_REFERENCE_RATES_EUR.csv", CacheDir: cacheDir})
+	if err != nil {
+		t.Fatalf("EUR fetch failed: %v", err)
+	}
+
+	usdRes, _ := usd.Lookup(date("2025-04-02"), ModeExactDate)
+	eurRes, _ := eur.Lookup(date("2025-04-02"), ModeExactDate)
+	if usdRes.Rate != 85.00 || eurRes.Rate != 92.50 {
+		t.Fatalf("cache collision: usd=%v eur=%v", usdRes.Rate, eurRes.Rate)
+	}
+
+	if _, err := os.Stat(filepath.Join(cacheDir, "SBI_REFERENCE_RATES_USD.csv")); err != nil {
+		t.Fatalf("expected USD cache file: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(cacheDir, "SBI_REFERENCE_RATES_EUR.csv")); err != nil {
+		t.Fatalf("expected EUR cache file: %v", err)
+	}
+}

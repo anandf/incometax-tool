@@ -66,8 +66,16 @@ flowchart LR
 ## Package Structure
 
 ```text
-cmd/incometax-tool/
-  main.go                   CLI entry point & subcommands (template, wizard, detect-form, import, convert, verify, brokers, sections, fetch-rates, lookup)
+cmd/
+  root.go                   Shared Excel/file helpers & Dispatch() for package cmd subcommands
+  form44.go                 Form 44 (Rule 76 FTC) CLI orchestration (stdlib flag, standalone & --workbook embed modes)
+  form44_calc.go            Rule 76 paise arithmetic, DTAA cap validation, Part A/B/C & Audit Trail calculation
+  form44_output.go          Standalone & embedded Form 44 Excel sheet writer, JSON export, starter template generator
+  form44_parsers.go         E*TRADE, Fidelity, Schwab, Morgan Stanley, 1042-S, generic CSV/XLSX & ITR workbook parsers
+  form44_rates.go           SBI TTBR preceding-month-end lookup store & downloader for Form 44
+  form44_test.go            Offline unit & integration tests for Form 44
+  incometax-tool/
+    main.go                 CLI entry point & subcommands (template, wizard, detect-form, import, convert, verify, brokers, sections, download-rates, fetch-rates, lookup, form44)
 internal/
   itrform/
     form.go                 ITR-1..ITR-4 enum, CBDT AY 2025-26/2026-27 eligibility engine (₹50L & ₹1.25L Sec 112A rules), ValidateSelection
@@ -79,7 +87,8 @@ internal/
   config/
     config.go               Default sheet names/headers & partial JSON override loader (--config)
   sbirates/
-    rates.go                SBI TT Buying CSV fetcher, 24h cache, zero-rate skipping, Exact & Rule 115 lookup with prior-business-day fallback
+    fy.go                   Indian Financial Year (Apr 1 - Mar 31) parser and boundary helpers
+    rates.go                SBI TT Buying CSV fetcher, per-currency 24h cache, zero-rate skipping, FY CSV export, Exact & Rule 115 lookup with prior-business-day fallback
     rates_test.go
   brokers/
     broker.go               Broker interface, registry, CSV/XLSX Table loader, header scanner, US date/money parsers, dividend tax pairing

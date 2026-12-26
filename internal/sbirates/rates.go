@@ -7,7 +7,9 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"os"
+	"path"
 	"path/filepath"
 	"sort"
 	"strconv"
@@ -23,8 +25,9 @@ const (
 	// DefaultCacheMaxAge controls how long a cached CSV file is reused before refetching.
 	DefaultCacheMaxAge = 24 * time.Hour
 
-	cacheFileName = "SBI_REFERENCE_RATES_USD.csv"
-	dateKeyLayout = "2006-01-02"
+	ratesURLTemplate = "https://raw.githubusercontent.com/sahilgupta/sbi-fx-ratekeeper/main/csv_files/SBI_REFERENCE_RATES_%s.csv"
+	cacheFileName    = "SBI_REFERENCE_RATES_USD.csv"
+	dateKeyLayout    = "2006-01-02"
 )
 
 // LookupMode controls which reference date is used for a transaction date.
@@ -97,6 +100,117 @@ func DefaultCacheDir() (string, error) {
 	return filepath.Join(dir, "incometax-tool"), nil
 }
 
+// RatesURLForCurrency returns the normalized ISO 4217 3-letter currency code and
+// its default sbi-fx-ratekeeper CSV URL. Empty/whitespace defaults to USD.
+func RatesURLForCurrency(currency string) (string, string, error) {
+	ccy := strings.ToUpper(strings.TrimSpace(currency))
+	if ccy == "" {
+		ccy = "USD"
+	}
+	if len(ccy) != 3 {
+		return "", "", fmt.Errorf("invalid currency code %q (expected 3-letter ISO code such as USD, EUR, GBP)", currency)
+	}
+	for i := 0; i < len(ccy); i++ {
+		if ccy[i] < 'A' || ccy[i] > 'Z' {
+			return "", "", fmt.Errorf("invalid currency code %q (expected 3-letter ISO code such as USD, EUR, GBP)", currency)
+		}
+	}
+	return ccy, fmt.Sprintf(ratesURLTemplate, ccy), nil
+}
+
+func cacheFileNameForURL(ratesURL string) string {
+	u, err := url.Parse(ratesURL)
+	if err != nil {
+		return cacheFileName
+	}
+	base := path.Base(u.Path)
+	if base == "" || base == "." || base == "/" || strings.Contains(base, "..") || strings.ContainsAny(base, `/\`) {
+		return cacheFileName
+	}
+	if strings.HasSuffix(strings.ToLower(base), ".csv") {
+		return base
+	}
+	return cacheFileName
+}
+
+// RateEntry represents a single daily SBI TT Buying rate.
+type RateEntry struct {
+	Date time.Time
+	Rate float64
+}
+
+// EntriesInRange returns chronologically sorted rate entries where start <= date <= end (inclusive).
+func (s *Store) EntriesInRange(start, end time.Time) []RateEntry {
+	if s == nil || len(s.dates) == 0 {
+		return nil
+	}
+	lo := normalizeDate(start)
+	hi := normalizeDate(end)
+	var out []RateEntry
+	for _, d := range s.dates {
+		if d.Before(lo) {
+			continue
+		}
+		if d.After(hi) {
+			break
+		}
+		out = append(out, RateEntry{
+			Date: d,
+			Rate: s.rates[d.Format(dateKeyLayout)],
+		})
+	}
+	return out
+}
+
+// ExportCSV writes rates within [start, end] (inclusive) to w as "Date,TT Buying Rate".
+func (s *Store) ExportCSV(w io.Writer, start, end time.Time) (int, error) {
+	entries := s.EntriesInRange(start, end)
+	if len(entries) == 0 {
+		if s == nil || s.Count() == 0 {
+			return 0, fmt.Errorf("no SBI TT Buying rates available for %s to %s",
+				normalizeDate(start).Format(dateKeyLayout), normalizeDate(end).Format(dateKeyLayout))
+		}
+		return 0, fmt.Errorf("no SBI TT Buying rates found between %s and %s (available data: %s to %s)",
+			normalizeDate(start).Format(dateKeyLayout),
+			normalizeDate(end).Format(dateKeyLayout),
+			s.MinDate.Format(dateKeyLayout),
+			s.MaxDate.Format(dateKeyLayout))
+	}
+
+	cw := csv.NewWriter(w)
+	if err := cw.Write([]string{"Date", "TT Buying Rate"}); err != nil {
+		return 0, fmt.Errorf("write CSV header: %w", err)
+	}
+	for _, e := range entries {
+		row := []string{
+			e.Date.Format(dateKeyLayout),
+			strconv.FormatFloat(e.Rate, 'f', 4, 64),
+		}
+		if err := cw.Write(row); err != nil {
+			return 0, fmt.Errorf("write CSV row for %s: %w", row[0], err)
+		}
+	}
+	cw.Flush()
+	if err := cw.Error(); err != nil {
+		return 0, fmt.Errorf("flush CSV: %w", err)
+	}
+	return len(entries), nil
+}
+
+// ExportCSVFile atomically writes rates within [start, end] (inclusive) to path.
+// No file is created or overwritten if no entries match the range.
+func (s *Store) ExportCSVFile(path string, start, end time.Time) (int, error) {
+	var buf bytes.Buffer
+	count, err := s.ExportCSV(&buf, start, end)
+	if err != nil {
+		return 0, err
+	}
+	if err := writeCacheAtomic(path, buf.Bytes()); err != nil {
+		return 0, fmt.Errorf("write rates CSV %q: %w", path, err)
+	}
+	return count, nil
+}
+
 // LoadOrFetch loads rates from an explicit file, a fresh local cache, or downloads from RatesURL.
 func LoadOrFetch(opts FetchOptions) (*Store, error) {
 	if strings.TrimSpace(opts.RatesFile) != "" {
@@ -116,7 +230,7 @@ func LoadOrFetch(opts FetchOptions) (*Store, error) {
 		}
 		cacheDir = dir
 	}
-	cachePath := filepath.Join(cacheDir, cacheFileName)
+	cachePath := filepath.Join(cacheDir, cacheFileNameForURL(ratesURL))
 
 	var cacheExists bool
 	var cacheFresh bool
