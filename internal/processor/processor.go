@@ -10,7 +10,6 @@ import (
 	"github.com/anandf/incometax-tool/internal/brokers"
 	"github.com/anandf/incometax-tool/internal/config"
 	"github.com/anandf/incometax-tool/internal/itrform"
-	"github.com/anandf/incometax-tool/internal/itrjson"
 	"github.com/anandf/incometax-tool/internal/sbirates"
 	"github.com/anandf/incometax-tool/internal/sections"
 	"github.com/anandf/incometax-tool/internal/template"
@@ -30,12 +29,9 @@ type Options struct {
 	GenericSheet  string
 	DateCol       string
 	USDCols       []string
-	CalendarYear   int
-	ValuesOnly     bool
-	OutputJSONPath string
-	BaseJSONPath   string
-	AssessmentYear itrjson.AssessmentYear
-	ITRForm        itrform.Form
+	CalendarYear int
+	ValuesOnly   bool
+	ITRForm      itrform.Form
 }
 
 // Report summarizes what was processed.
@@ -48,8 +44,16 @@ type Report struct {
 	DividendsCount    int
 	HoldingsCount     int
 	SalaryCount       int
+	HousePropertyCount int
 	OtherSourcesCount int
 	IndianCGCount     int
+	OtherAssetCGCount int
+	VDACount          int
+	DeductionsVIACount int
+	ExemptIncomeCount int
+	AssetsALCount     int
+	CFLCount          int
+	TaxPaymentsCount  int
 	PresumptiveCount  int
 	BusinessCount     int
 	GenericRowsCount  int
@@ -58,8 +62,6 @@ type Report struct {
 	Warnings          []string
 	SectionRows       map[string]int
 	OutputPath        string
-	OutputJSONPath    string
-	AssessmentYear    string
 }
 
 // NeedsFX checks whether converting the given input(s) will invoke any section requiring SBI TT rates.
@@ -80,13 +82,19 @@ func NeedsFX(inputPaths []string, cfg config.Config, sectionFilter []string, gen
 	filterSet := buildFilterSet(sectionFilter)
 	hasAnySheet := false
 	for _, sec := range sections.All() {
-		if sections.FindSheetName(f, sec.InputSheet(cfg)) != "" {
+		if sheet := sections.FindSectionSheet(f, sec, cfg); sheet != "" {
 			hasAnySheet = true
 			if len(filterSet) > 0 && !filterSet[strings.ToLower(sec.ID())] {
 				continue
 			}
 			if sec.RequiresFX() {
-				return true, nil
+				if sec.ID() == "foreign-holdings" {
+					if sections.HoldingsSheetNeedsFX(f, cfg) {
+						return true, nil
+					}
+				} else if sections.SheetHasDataRows(f, sheet) {
+					return true, nil
+				}
 			}
 		}
 	}
@@ -170,7 +178,7 @@ func Process(opts Options) (*Report, error) {
 
 	hasAnySectionSheet := false
 	for _, sec := range sections.All() {
-		if sections.FindSheetName(f, sec.InputSheet(opts.Config)) != "" {
+		if sections.FindSectionSheet(f, sec, opts.Config) != "" {
 			hasAnySectionSheet = true
 			break
 		}
@@ -263,7 +271,9 @@ func Process(opts Options) (*Report, error) {
 				continue
 			}
 			if sec.RequiresFX() && ctx.Store == nil {
-				return nil, fmt.Errorf("rate store is required for section %q (%s)", sec.ID(), sec.Name())
+				if sec.ID() != "foreign-holdings" || sections.HoldingsSheetNeedsFX(ctx.File, ctx.Config) {
+					return nil, fmt.Errorf("rate store is required for section %q (%s)", sec.ID(), sec.Name())
+				}
 			}
 			count, items, err := sec.Process(ctx)
 			if err != nil {
@@ -279,10 +289,26 @@ func Process(opts Options) (*Report, error) {
 				report.HoldingsCount = count
 			case "salary":
 				report.SalaryCount = count
+			case "house-property":
+				report.HousePropertyCount = count
 			case "other-sources":
 				report.OtherSourcesCount = count
 			case "indian-capital-gains":
 				report.IndianCGCount = count
+			case "capital-gains-112":
+				report.OtherAssetCGCount = count
+			case "vda":
+				report.VDACount = count
+			case "deductions-via":
+				report.DeductionsVIACount = count
+			case "exempt-income":
+				report.ExemptIncomeCount = count
+			case "assets-liabilities":
+				report.AssetsALCount = count
+			case "carry-forward-losses":
+				report.CFLCount = count
+			case "tax-payments":
+				report.TaxPaymentsCount = count
 			case "presumptive-business":
 				report.PresumptiveCount = count
 			case "business-profession":
@@ -317,40 +343,6 @@ func Process(opts Options) (*Report, error) {
 
 	if err := f.SaveAs(opts.OutputPath); err != nil {
 		return nil, fmt.Errorf("save output workbook %q: %w", filepath.Clean(opts.OutputPath), err)
-	}
-
-	if strings.TrimSpace(opts.OutputJSONPath) != "" {
-		ay := opts.AssessmentYear
-		if ay.IsZero() {
-			ay = itrjson.CurrentAY(time.Now())
-		}
-		outForm := itrform.ITR2
-		if report.ITRForm != "" {
-			if pf, err := itrform.ParseForm(report.ITRForm); err == nil && pf != itrform.Auto {
-				outForm = pf
-			}
-		}
-		err := itrjson.Export(itrjson.ExportOptions{
-			OutputPath:   opts.OutputJSONPath,
-			BaseJSONPath: opts.BaseJSONPath,
-			Form:         outForm,
-			AY:           ay,
-			CalendarYear: opts.CalendarYear,
-		}, itrjson.ExportData{
-			Transactions:          ctx.Transactions,
-			Dividends:             ctx.Dividends,
-			Holdings:              ctx.Holdings,
-			Salaries:              ctx.Salaries,
-			OtherSources:          ctx.OtherSources,
-			IndianCGs:             ctx.IndianCGs,
-			PresumptiveBusinesses: ctx.PresumptiveBusinesses,
-			Businesses:            ctx.Businesses,
-		})
-		if err != nil {
-			return nil, fmt.Errorf("export %s JSON: %w", outForm, err)
-		}
-		report.OutputJSONPath = opts.OutputJSONPath
-		report.AssessmentYear = ay.Display()
 	}
 
 	return report, nil
@@ -522,16 +514,24 @@ func buildMetadataSheet(f *excelize.File, opts Options, inputPaths []string, rep
 		{"Input Source(s)", strings.Join(inputPaths, ", ")},
 		{"ITR Form", defaultStr(report.ITRForm, "N/A")},
 		{"Broker Adapter", defaultStr(report.Broker, "Native Excel template / sheet")},
-		{"Lookup Mode (Foreign USD only)", report.Mode},
+		{"Lookup Mode (Foreign Assets & FSI only)", report.Mode},
 		{"Rate Source", rateSource},
 		{"Dataset Date Range", dateRange},
 		{"Total Rates Loaded", totalRates},
-		{"Foreign Transactions Processed", report.TransactionsCount},
-		{"Foreign Dividends Processed", report.DividendsCount},
-		{"Foreign Holdings Processed", report.HoldingsCount},
+		{"Foreign Transactions Processed (No FX)", report.TransactionsCount},
+		{"Foreign source of Income (FSI) Processed", report.DividendsCount},
+		{"Foreign Assets (FA) Processed", report.HoldingsCount},
 		{"Salary Records Processed (INR)", report.SalaryCount},
+		{"House Properties Processed (INR)", report.HousePropertyCount},
 		{"Other Sources Processed (INR)", report.OtherSourcesCount},
 		{"Indian Capital Gains Processed (INR)", report.IndianCGCount},
+		{"Sec 112 Property & Other CG Processed (INR)", report.OtherAssetCGCount},
+		{"Virtual Digital Assets (VDA) Processed (INR)", report.VDACount},
+		{"Chapter VI-A Deductions Processed (INR)", report.DeductionsVIACount},
+		{"Exempt Income (Schedule EI) Processed (INR)", report.ExemptIncomeCount},
+		{"Assets & Liabilities (Schedule AL) Processed (INR)", report.AssetsALCount},
+		{"Carry Forward Losses (Schedule CFL) Processed (INR)", report.CFLCount},
+		{"Tax Payments (Schedule IT) Processed (INR)", report.TaxPaymentsCount},
 		{"Presumptive Business Processed (INR)", report.PresumptiveCount},
 		{"Regular Business Processed (INR)", report.BusinessCount},
 		{"Generic Sheet Rows Processed", report.GenericRowsCount},
@@ -562,7 +562,7 @@ func buildMetadataSheet(f *excelize.File, opts Options, inputPaths []string, rep
 
 	if opts.Store != nil {
 		row += 2
-		_ = f.SetCellValue(sheet, sections.CellName(1, row), "Weekend / Holiday Fallback Audit Log (Foreign USD Sheets)")
+		_ = f.SetCellValue(sheet, sections.CellName(1, row), "Weekend / Holiday Fallback Audit Log (Foreign Assets & FSI)")
 		_ = f.SetCellStyle(sheet, sections.CellName(1, row), sections.CellName(7, row), s.Section)
 		_ = f.SetRowHeight(sheet, row, 24)
 		row++
@@ -618,9 +618,15 @@ func recommendFromContext(ctx *sections.Context) itrform.Recommendation {
 		p.HasBusinessOrProfession = true
 		p.HasRegularBooksOrFO = true
 	}
+	if len(ctx.HouseProperties) > 0 {
+		p.HousePropertiesCount = len(ctx.HouseProperties)
+	}
 	var totalInc float64
 	for _, s := range ctx.Salaries {
 		totalInc += s.ChargeableSalary
+	}
+	for _, hp := range ctx.HouseProperties {
+		totalInc += hp.IncomeOfHPINR
 	}
 	for _, o := range ctx.OtherSources {
 		totalInc += o.GrossINR
@@ -641,6 +647,18 @@ func recommendFromContext(ctx *sections.Context) itrform.Recommendation {
 			p.HasSTCGOrOtherCG = true
 		}
 		totalInc += cg.GainINR
+	}
+	for _, cg112 := range ctx.OtherAssetCGs {
+		p.HasSTCGOrOtherCG = true
+		totalInc += cg112.TaxableGainINR
+	}
+	for _, v := range ctx.VDAs {
+		p.HasSTCGOrOtherCG = true
+		if strings.Contains(strings.ToLower(v.HeadOfIncome), "business") {
+			p.HasBusinessOrProfession = true
+			p.HasRegularBooksOrFO = true
+		}
+		totalInc += v.TaxableIncomeINR
 	}
 	p.TotalIncomeINR = totalInc
 	return itrform.Recommend(p)

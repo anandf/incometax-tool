@@ -165,8 +165,16 @@ func mergeImportResult(dst, src *model.ImportResult) {
 	dst.Dividends = append(dst.Dividends, src.Dividends...)
 	dst.Holdings = append(dst.Holdings, src.Holdings...)
 	dst.Salaries = append(dst.Salaries, src.Salaries...)
+	dst.HouseProperties = append(dst.HouseProperties, src.HouseProperties...)
 	dst.OtherSources = append(dst.OtherSources, src.OtherSources...)
 	dst.IndianCapitalGains = append(dst.IndianCapitalGains, src.IndianCapitalGains...)
+	dst.OtherAssetCapitalGains = append(dst.OtherAssetCapitalGains, src.OtherAssetCapitalGains...)
+	dst.VDATransactions = append(dst.VDATransactions, src.VDATransactions...)
+	dst.DeductionsVIA = append(dst.DeductionsVIA, src.DeductionsVIA...)
+	dst.ExemptIncomes = append(dst.ExemptIncomes, src.ExemptIncomes...)
+	dst.AssetsLiabilities = append(dst.AssetsLiabilities, src.AssetsLiabilities...)
+	dst.CarryForwardLosses = append(dst.CarryForwardLosses, src.CarryForwardLosses...)
+	dst.TaxPayments = append(dst.TaxPayments, src.TaxPayments...)
 	dst.SkippedRows += src.SkippedRows
 	dst.Warnings = append(dst.Warnings, src.Warnings...)
 }

@@ -25,7 +25,7 @@ func (s *otherSourcesSection) InputSheet(cfg config.Config) string {
 }
 
 func (s *otherSourcesSection) HasData(ctx *Context) bool {
-	return FindSheetName(ctx.File, ctx.Config.OtherSourcesSheet) != ""
+	return SheetHasDataRows(ctx.File, ctx.Config.OtherSourcesSheet)
 }
 
 func (s *otherSourcesSection) Process(ctx *Context) (int, []SummaryItem, error) {

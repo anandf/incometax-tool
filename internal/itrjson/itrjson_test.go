@@ -310,3 +310,200 @@ func TestExportAndVerify_ITR1_ITR3_ITR4(t *testing.T) {
 		t.Fatalf("Verify ITR-3 failed: form=%s passed=%v findings=%+v err=%v", v3.Form, v3.Passed(), v3.Findings, err)
 	}
 }
+
+func TestVerify_ScheduleVDAAndSec112Errors(t *testing.T) {
+	tmp := t.TempDir()
+	ay := AssessmentYear{StartYear: 2026, EndYear: 2027}
+
+	// 1. ScheduleVDA in ITR-1 must fail eligibility check.
+	itr1VDA := filepath.Join(tmp, "itr1_vda.json")
+	_ = os.WriteFile(itr1VDA, []byte(`{"ITR":{"ITR1":{"Form_ITR1":{"AssessmentYear":"2026"},"ScheduleVDA":{"TotalVDAIncome":1000}}}}`), 0o644)
+	v1, err := Verify(VerifyOptions{JSONPath: itr1VDA, AY: ay})
+	if err != nil || v1.Passed() {
+		t.Fatalf("expected ITR-1 with ScheduleVDA to FAIL, got passed=%v err=%v", v1.Passed(), err)
+	}
+
+	// 2. ITR-2 with negative VDA income (loss set-off), transfer < acquisition date, and invalid BuyerPAN.
+	badVDA112 := filepath.Join(tmp, "bad_vda_112.json")
+	badJSON := `{
+  "ITR": {
+    "ITR2": {
+      "Form_ITR2": { "AssessmentYear": "2026" },
+      "ScheduleCGFor23": {
+        "LongTermCapGain23": {
+          "SaleOfOtherAssets112Post23Jul": 500000,
+          "TotalLTCG": 500000,
+          "SaleofLandBuild": {
+            "SaleofLandBuildDtls": [{
+              "DateOfAcquisition": "2024-10-01",
+              "DateOfSale": "2024-05-01",
+              "BuyerPAN": "BADPAN"
+            }]
+          }
+        }
+      },
+      "ScheduleVDA": {
+        "VDAIncomeDtls": [{
+          "DateOfAcquisition": "2024-11-01",
+          "DateOfTransfer": "2024-06-01",
+          "CostOfAcquisition": 150000,
+          "ConsiderationRec": 100000,
+          "IncomeUnderVDA": -50000
+        }],
+        "TotalVDAIncome": 999
+      }
+    }
+  }
+}`
+	_ = os.WriteFile(badVDA112, []byte(badJSON), 0o644)
+	v2, err := Verify(VerifyOptions{JSONPath: badVDA112, AY: ay})
+	if err != nil {
+		t.Fatalf("Verify error: %v", err)
+	}
+	if v2.Passed() || v2.Count(SeverityError) < 5 {
+		t.Fatalf("expected >= 5 ERROR findings (BuyerPAN, sale<acq, transfer<acq, negative VDA income, TotalVDAIncome mismatch), got %d: %+v", v2.Count(SeverityError), v2.Findings)
+	}
+}
+
+func TestExportWithRawPortalPrefillAsBaseJSON(t *testing.T) {
+	tmp := t.TempDir()
+	rawBasePath := filepath.Join(tmp, "raw_prefill.json")
+	outPath := filepath.Join(tmp, "itr2_from_raw.json")
+	rawBase := `{
+  "personalInfo": {
+    "pan": "ABCDE1234F",
+    "dob": "1990-01-15",
+    "status": "I",
+    "assesseeName": {"firstName": "JANE", "surNameOrOrgName": "DOE"},
+    "filingStatus": {"residentialStatus": "RES"}
+  },
+  "verification": {
+    "declaration": {"assesseeVerPAN": "ABCDE1234F", "assesseeVerName": "JANE DOE"},
+    "capacity": "S"
+  },
+  "bankAccountDtls": [{"addtnlBankDetails": [{"bankName": "HDFC BANK", "ifsccode": "HDFC0001234"}]}],
+  "form26as": {
+    "taxPayments": {"taxPayment": [{"bsrCode": "0510022", "dateDep": "2026-07-20", "srlNoOfChaln": 12345, "amt": 25000}]}
+  }
+}`
+	if err := os.WriteFile(rawBasePath, []byte(rawBase), 0o644); err != nil {
+		t.Fatalf("write raw base: %v", err)
+	}
+
+	ay := AssessmentYear{StartYear: 2026, EndYear: 2027}
+	if err := Export(ExportOptions{
+		OutputPath:   outPath,
+		BaseJSONPath: rawBasePath,
+		Form:         itrform.ITR2,
+		AY:           ay,
+	}, ExportData{
+		Salaries: []sections.EnrichedSalary{{
+			EmployerName: "Acme India", EmployerTAN: "BLRA12345B",
+			Gross17_1: 2400000, TotalGross: 2400000, StdDed16ia: 75000, ChargeableSalary: 2325000, TDSDeducted: 400000,
+		}},
+	}); err != nil {
+		t.Fatalf("Export with raw portal prefill failed: %v", err)
+	}
+
+	rawOut, err := os.ReadFile(outPath)
+	if err != nil {
+		t.Fatalf("read out: %v", err)
+	}
+	var doc map[string]any
+	if err := json.Unmarshal(rawOut, &doc); err != nil {
+		t.Fatalf("unmarshal out: %v", err)
+	}
+	if _, hasTopPersonal := doc["personalInfo"]; hasTopPersonal {
+		t.Error("raw top-level personalInfo should be mapped into ITR.ITR2.PartA_GEN1, not left at root")
+	}
+	itr2 := doc["ITR"].(map[string]any)["ITR2"].(map[string]any)
+	if _, ok := itr2["PartA_GEN1"]; !ok {
+		t.Error("expected PartA_GEN1 mapped from raw portal prefill")
+	}
+	if _, ok := itr2["Verification"]; !ok {
+		t.Error("expected Verification mapped from raw portal prefill")
+	}
+	if _, ok := itr2["ScheduleIT"]; !ok {
+		t.Error("expected ScheduleIT mapped from form26as.taxPayments")
+	}
+
+	ver, err := Verify(VerifyOptions{JSONPath: outPath, AY: ay})
+	if err != nil || !ver.Passed() {
+		t.Fatalf("Verify failed: passed=%v findings=%+v err=%v", ver.Passed(), ver.Findings, err)
+	}
+	for _, f := range ver.Findings {
+		if strings.Contains(f.Path, "PartA_GEN1") || strings.Contains(f.Path, "Verification") {
+			t.Errorf("unexpected warning/error on mapped PartA_GEN1/Verification: %+v", f)
+		}
+	}
+}
+
+func TestSchemaDraft04ConstraintsAndAutoDiscovery(t *testing.T) {
+	// 1. Draft-04 exclusiveMinimum/exclusiveMaximum, multipleOf, and numeric pattern.
+	schemaJSON := `{
+		"type": "object",
+		"required": ["score", "step", "pin"],
+		"additionalProperties": false,
+		"properties": {
+			"score": {"type": "number", "minimum": 0, "exclusiveMinimum": true, "maximum": 100, "exclusiveMaximum": true},
+			"step": {"type": "integer", "multipleOf": 5},
+			"pin": {"type": "integer", "pattern": "^[1-9][0-9]{5}$"}
+		}
+	}`
+	okDoc := []byte(`{"score": 50, "step": 15, "pin": 560038}`)
+	if errs, err := ValidateAgainstSchema(okDoc, []byte(schemaJSON)); err != nil || len(errs) != 0 {
+		t.Errorf("expected valid doc to pass, got err=%v findings=%+v", err, errs)
+	}
+	badDoc := []byte(`{"score": 0, "step": 7, "pin": 12345}`)
+	errs, err := ValidateAgainstSchema(badDoc, []byte(schemaJSON))
+	if err != nil {
+		t.Fatalf("ValidateAgainstSchema error: %v", err)
+	}
+	if len(errs) < 3 {
+		t.Errorf("expected >= 3 Draft-04 validation errors (exclusiveMinimum, multipleOf, numeric pattern), got %+v", errs)
+	}
+
+	// 2. Repo/CWD schema auto-discovery: schemas/<AY>/<ITRKey>_<AY>.json
+	tmp := t.TempDir()
+	schemaDir := filepath.Join(tmp, "schemas", "2026-27")
+	if err := os.MkdirAll(schemaDir, 0o755); err != nil {
+		t.Fatalf("mkdir schemas: %v", err)
+	}
+	minSchema := `{"type":"object","required":["ITR"],"properties":{"ITR":{"type":"object","required":["ITR2"],"properties":{"ITR2":{"type":"object","required":["MustExist"]}}}}}`
+	schemaFile := filepath.Join(schemaDir, "ITR2_2026-27.json")
+	if err := os.WriteFile(schemaFile, []byte(minSchema), 0o644); err != nil {
+		t.Fatalf("write schema: %v", err)
+	}
+	itrPath := filepath.Join(tmp, "draft_itr2.json")
+	if err := os.WriteFile(itrPath, []byte(`{"ITR":{"ITR2":{"Form_ITR2":{"AssessmentYear":"2026"}}}}`), 0o644); err != nil {
+		t.Fatalf("write draft itr2: %v", err)
+	}
+
+	origWD, err := os.Getwd()
+	if err != nil {
+		t.Fatalf("getwd: %v", err)
+	}
+	if err := os.Chdir(tmp); err != nil {
+		t.Fatalf("chdir: %v", err)
+	}
+	defer func() { _ = os.Chdir(origWD) }()
+
+	ay := AssessmentYear{StartYear: 2026, EndYear: 2027}
+	ver, err := Verify(VerifyOptions{JSONPath: itrPath, AY: ay})
+	if err != nil {
+		t.Fatalf("Verify error: %v", err)
+	}
+	if ver.SchemaUsed == "" || ver.Passed() {
+		t.Fatalf("expected auto-discovered schema to be used and fail missing MustExist, got schema=%q passed=%v findings=%+v",
+			ver.SchemaUsed, ver.Passed(), ver.Findings)
+	}
+
+	// DisableBundledSchema must skip auto-discovery.
+	verSkip, err := Verify(VerifyOptions{JSONPath: itrPath, AY: ay, DisableBundledSchema: true})
+	if err != nil {
+		t.Fatalf("Verify DisableBundledSchema error: %v", err)
+	}
+	if verSkip.SchemaUsed != "" {
+		t.Errorf("expected empty SchemaUsed when DisableBundledSchema=true, got %q", verSkip.SchemaUsed)
+	}
+}

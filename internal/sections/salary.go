@@ -23,7 +23,7 @@ func (s *salarySection) InputSheet(cfg config.Config) string {
 }
 
 func (s *salarySection) HasData(ctx *Context) bool {
-	return FindSheetName(ctx.File, ctx.Config.SalarySheet) != ""
+	return SheetHasDataRows(ctx.File, ctx.Config.SalarySheet)
 }
 
 func (s *salarySection) Process(ctx *Context) (int, []SummaryItem, error) {
@@ -48,6 +48,11 @@ func (s *salarySection) Process(ctx *Context) (int, []SummaryItem, error) {
 	srcCol := FindCol(idxMap, cols.Source)
 	empCol := FindCol(idxMap, cols.EmployerName)
 	tanCol := FindCol(idxMap, cols.EmployerTAN)
+	natCol := FindCol(idxMap, cols.NatureOfEmployment)
+	addrCol := FindCol(idxMap, cols.EmployerAddress)
+	cityCol := FindCol(idxMap, cols.EmployerCity)
+	stateCol := FindCol(idxMap, cols.EmployerStateCode)
+	pinCol := FindCol(idxMap, cols.EmployerPinCode)
 	fyCol := FindCol(idxMap, cols.FinancialYear)
 	g171Col := FindCol(idxMap, cols.GrossSalary17_1)
 	g172Col := FindCol(idxMap, cols.Perquisites17_2)
@@ -135,11 +140,16 @@ func (s *salarySection) Process(ctx *Context) (int, []SummaryItem, error) {
 		sumTDS += tds
 		sumVIA += via
 		enriched = append(enriched, EnrichedSalary{
-			Source:           strings.TrimSpace(GetCell(row, srcCol)),
-			EmployerName:     strings.TrimSpace(GetCell(row, empCol)),
-			EmployerTAN:      strings.ToUpper(strings.TrimSpace(GetCell(row, tanCol))),
-			FinancialYear:    strings.TrimSpace(GetCell(row, fyCol)),
-			Gross17_1:        g171,
+			Source:             strings.TrimSpace(GetCell(row, srcCol)),
+			EmployerName:       strings.TrimSpace(GetCell(row, empCol)),
+			EmployerTAN:        strings.ToUpper(strings.TrimSpace(GetCell(row, tanCol))),
+			NatureOfEmployment: DefaultStr(strings.ToUpper(strings.TrimSpace(GetCell(row, natCol))), "OTH"),
+			EmployerAddress:    strings.TrimSpace(GetCell(row, addrCol)),
+			EmployerCity:       strings.TrimSpace(GetCell(row, cityCol)),
+			EmployerStateCode:  strings.TrimSpace(GetCell(row, stateCol)),
+			EmployerPinCode:    strings.TrimSpace(GetCell(row, pinCol)),
+			FinancialYear:      strings.TrimSpace(GetCell(row, fyCol)),
+			Gross17_1:          g171,
 			Perquisites17_2:  g172,
 			Profits17_3:      g173,
 			TotalGross:       totalGross,
@@ -217,7 +227,8 @@ func (s *salarySection) WriteTemplate(f *excelize.File, cfg config.Config, st *S
 	}
 	c := cfg.SalaryCols
 	headers := []string{
-		c.Source, c.EmployerName, c.EmployerTAN, c.FinancialYear,
+		c.Source, c.EmployerName, c.EmployerTAN, c.NatureOfEmployment,
+		c.EmployerAddress, c.EmployerCity, c.EmployerStateCode, c.EmployerPinCode, c.FinancialYear,
 		c.GrossSalary17_1, c.Perquisites17_2, c.ProfitsInLieu17_3,
 		c.ExemptionsSec10, c.StandardDeduction, c.EntertainmentAllowance,
 		c.ProfessionalTax, c.ChapterVIADeductions, c.TDSDeducted, c.Notes,
@@ -227,7 +238,8 @@ func (s *salarySection) WriteTemplate(f *excelize.File, cfg config.Config, st *S
 	}
 
 	sample := []any{
-		"Form 16", "Acme India Pvt. Ltd.", "BLRA12345B", "FY 2024-25",
+		"Form 16", "Acme India Pvt. Ltd.", "BLRA12345B", "OTH",
+		"100 MG Road", "Bengaluru", "15", "560001", "FY 2024-25",
 		2400000.00, 350000.00, 0.00, 120000.00, 75000.00, 0.00, 2400.00, 150000.00, 520000.00,
 		"Sample row — replace or import Form 16 / Form 12BA / Form 12B PDF",
 	}
@@ -236,11 +248,11 @@ func (s *salarySection) WriteTemplate(f *excelize.File, cfg config.Config, st *S
 		if err := f.SetCellValue(sheet, cell, v); err != nil {
 			return err
 		}
-		if j >= 4 && j <= 12 {
+		if j >= 9 && j <= 17 {
 			_ = f.SetCellStyle(sheet, cell, cell, st.Currency)
 		}
 	}
 
-	ApplyColWidths(f, sheet, 1, []float64{12, 24, 14, 14, 22, 20, 22, 20, 26, 26, 22, 24, 22, 40})
+	ApplyColWidths(f, sheet, 1, []float64{12, 24, 14, 16, 28, 16, 14, 14, 14, 22, 20, 22, 20, 26, 26, 22, 24, 22, 40})
 	return FreezeHeader(f, sheet)
 }

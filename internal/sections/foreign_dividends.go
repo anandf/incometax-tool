@@ -18,8 +18,8 @@ func init() {
 	Register(&foreignDividendsSection{})
 }
 
-func (s *foreignDividendsSection) ID() string   { return "foreign-dividends" }
-func (s *foreignDividendsSection) Name() string { return "Foreign Dividends" }
+func (s *foreignDividendsSection) ID() string       { return "foreign-dividends" }
+func (s *foreignDividendsSection) Name() string     { return "Foreign source of Income (FSI)" }
 func (s *foreignDividendsSection) Order() int       { return 20 }
 func (s *foreignDividendsSection) RequiresFX() bool { return true }
 func (s *foreignDividendsSection) InputSheet(cfg config.Config) string {
@@ -27,11 +27,12 @@ func (s *foreignDividendsSection) InputSheet(cfg config.Config) string {
 }
 
 func (s *foreignDividendsSection) HasData(ctx *Context) bool {
-	return FindSheetName(ctx.File, ctx.Config.DividendsSheet) != ""
+	sheet := FindDividendsSheet(ctx.File, ctx.Config)
+	return sheet != "" && SheetHasDataRows(ctx.File, sheet)
 }
 
 func (s *foreignDividendsSection) Process(ctx *Context) (int, []SummaryItem, error) {
-	sheet := FindSheetName(ctx.File, ctx.Config.DividendsSheet)
+	sheet := FindDividendsSheet(ctx.File, ctx.Config)
 	if sheet == "" {
 		return 0, nil, nil
 	}
@@ -56,12 +57,18 @@ func (s *foreignDividendsSection) Process(ctx *Context) (int, []SummaryItem, err
 	symCol := FindCol(idxMap, cols.Symbol)
 	entityCol := FindCol(idxMap, cols.EntityName)
 	countryCol := FindCol(idxMap, cols.Country)
+	countryCodeCol := FindCol(idxMap, cols.CountryCode)
+	tinCol := FindCol(idxMap, cols.TaxpayerID)
+	headCol := FindCol(idxMap, cols.IncomeHead)
+	dtaaCol := FindCol(idxMap, cols.ArticleDTAA)
+	relSecCol := FindCol(idxMap, cols.ReliefSection)
 	grossCol := FindCol(idxMap, cols.GrossDividendUSD)
 	if grossCol == -1 {
 		return 0, nil, fmt.Errorf("sheet %q: missing required gross dividend column %q", sheet, cols.GrossDividendUSD)
 	}
 	taxCol := FindCol(idxMap, cols.TaxWithheldUSD)
 	netCol := FindCol(idxMap, cols.NetDividendUSD)
+	taxIndCol := FindCol(idxMap, cols.TaxPayableIndiaINR)
 
 	baseCols := len(rows[0])
 	outHeaders := []string{
@@ -180,20 +187,27 @@ func (s *foreignDividendsSection) Process(ctx *Context) (int, []SummaryItem, err
 		sumTaxINR += taxINR
 		sumNetINR += netINR
 
+		taxPayInd, _, _ := ParseAmount(GetCell(row, taxIndCol))
 		order, label := AdvanceTaxPeriod(divDate)
 		entries = append(entries, EnrichedDividend{
-			Date:           divDate,
-			FY:             IndianFinancialYear(divDate),
-			BucketOrder:    order,
-			BucketLabel:    label,
-			Country:        DefaultStr(strings.TrimSpace(GetCell(row, countryCol)), "Unknown"),
-			Symbol:         strings.TrimSpace(GetCell(row, symCol)),
-			EntityName:     strings.TrimSpace(GetCell(row, entityCol)),
-			GrossUSD:       grossUSD,
-			TaxWithheldUSD: taxUSD,
-			GrossINR:       grossINR,
-			TaxWithheldINR: taxINR,
-			NetINR:         netINR,
+			Date:               divDate,
+			FY:                 IndianFinancialYear(divDate),
+			BucketOrder:        order,
+			BucketLabel:        label,
+			Country:            DefaultStr(strings.TrimSpace(GetCell(row, countryCol)), "Unknown"),
+			CountryCode:        strings.TrimSpace(GetCell(row, countryCodeCol)),
+			TaxpayerID:         strings.TrimSpace(GetCell(row, tinCol)),
+			IncomeHead:         DefaultStr(strings.TrimSpace(GetCell(row, headCol)), "OS"),
+			ArticleDTAA:        DefaultStr(strings.TrimSpace(GetCell(row, dtaaCol)), "Article 10(2)"),
+			ReliefSection:      DefaultStr(strings.TrimSpace(GetCell(row, relSecCol)), "90"),
+			Symbol:             strings.TrimSpace(GetCell(row, symCol)),
+			EntityName:         strings.TrimSpace(GetCell(row, entityCol)),
+			GrossUSD:           grossUSD,
+			TaxWithheldUSD:     taxUSD,
+			GrossINR:           grossINR,
+			TaxWithheldINR:     taxINR,
+			NetINR:             netINR,
+			TaxPayableIndiaINR: Round2(taxPayInd),
 		})
 		lastDataRow = excelRow
 	}
@@ -426,25 +440,30 @@ func (s *foreignDividendsSection) WriteTemplate(f *excelize.File, cfg config.Con
 	}
 	c := cfg.DividendsCols
 	headers := []string{
-		c.Date, c.Symbol, c.EntityName, c.Country,
-		c.GrossDividendUSD, c.TaxWithheldUSD, c.NetDividendUSD, c.Notes,
+		c.Date, c.Symbol, c.EntityName, c.Country, c.CountryCode, c.TaxpayerID, c.IncomeHead, c.ArticleDTAA, c.ReliefSection,
+		c.GrossDividendUSD, c.TaxWithheldUSD, c.NetDividendUSD, c.TaxPayableIndiaINR, c.Notes,
 	}
 	if err := WriteHeaderRow(f, sheet, headers, st.Header); err != nil {
 		return err
 	}
 
 	rows := []struct {
-		date    string
-		symbol  string
-		entity  string
-		country string
-		gross   float64
-		notes   string
+		date        string
+		symbol      string
+		entity      string
+		country     string
+		countryCode string
+		tin         string
+		head        string
+		dtaa        string
+		relSec      string
+		gross       float64
+		notes       string
 	}{
-		{"2024-05-15", "AAPL", "Apple Inc.", "United States", 25.00, "Q1 FY24-25 dividend (up to 15 Jun)"},
-		{"2024-09-12", "MSFT", "Microsoft Corporation", "United States", 37.50, "Q2 FY24-25 dividend (16 Jun - 15 Sep)"},
-		{"2024-12-12", "MSFT", "Microsoft Corporation", "United States", 41.50, "Q3 FY24-25 dividend (16 Sep - 15 Dec)"},
-		{"2025-03-20", "AAPL", "Apple Inc.", "United States", 15.00, "Q4 FY24-25 dividend (16 Mar - 31 Mar)"},
+		{"2024-05-15", "AAPL", "Apple Inc.", "United States", "2", "", "OS", "Article 10(2)", "90", 25.00, "Q1 FY24-25 dividend (up to 15 Jun)"},
+		{"2024-09-12", "MSFT", "Microsoft Corporation", "United States", "2", "", "OS", "Article 10(2)", "90", 37.50, "Q2 FY24-25 dividend (16 Jun - 15 Sep)"},
+		{"2024-12-12", "MSFT", "Microsoft Corporation", "United States", "2", "", "OS", "Article 10(2)", "90", 41.50, "Q3 FY24-25 dividend (16 Sep - 15 Dec)"},
+		{"2025-03-20", "AAPL", "Apple Inc.", "United States", "2", "", "OS", "Article 10(2)", "90", 15.00, "Q4 FY24-25 dividend (16 Mar - 31 Mar)"},
 	}
 
 	for i, row := range rows {
@@ -454,13 +473,18 @@ func (s *foreignDividendsSection) WriteTemplate(f *excelize.File, cfg config.Con
 		_ = f.SetCellValue(sheet, CellName(2, r), row.symbol)
 		_ = f.SetCellValue(sheet, CellName(3, r), row.entity)
 		_ = f.SetCellValue(sheet, CellName(4, r), row.country)
-		_ = f.SetCellValue(sheet, CellName(5, r), row.gross)
-		_ = f.SetCellFormula(sheet, CellName(6, r), fmt.Sprintf("ROUND(E%d*0.25,2)", r))
-		_ = f.SetCellFormula(sheet, CellName(7, r), fmt.Sprintf("ROUND(E%d-F%d,2)", r, r))
-		_ = f.SetCellStyle(sheet, CellName(5, r), CellName(7, r), st.Currency)
-		_ = f.SetCellValue(sheet, CellName(8, r), row.notes)
+		_ = f.SetCellValue(sheet, CellName(5, r), row.countryCode)
+		_ = f.SetCellValue(sheet, CellName(6, r), row.tin)
+		_ = f.SetCellValue(sheet, CellName(7, r), row.head)
+		_ = f.SetCellValue(sheet, CellName(8, r), row.dtaa)
+		_ = f.SetCellValue(sheet, CellName(9, r), row.relSec)
+		_ = f.SetCellValue(sheet, CellName(10, r), row.gross)
+		_ = f.SetCellFormula(sheet, CellName(11, r), fmt.Sprintf("ROUND(J%d*0.25,2)", r))
+		_ = f.SetCellFormula(sheet, CellName(12, r), fmt.Sprintf("ROUND(J%d-K%d,2)", r, r))
+		_ = f.SetCellStyle(sheet, CellName(10, r), CellName(13, r), st.Currency)
+		_ = f.SetCellValue(sheet, CellName(14, r), row.notes)
 	}
 
-	ApplyColWidths(f, sheet, 1, []float64{14, 10, 24, 16, 20, 18, 18, 36})
+	ApplyColWidths(f, sheet, 1, []float64{14, 10, 24, 16, 14, 18, 14, 16, 14, 20, 18, 18, 22, 36})
 	return FreezeHeader(f, sheet)
 }

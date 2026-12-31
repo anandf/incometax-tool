@@ -6,6 +6,7 @@ import (
 	"math"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/anandf/incometax-tool/internal/model"
@@ -209,6 +210,237 @@ func TestParseITRPrefillJSON(t *testing.T) {
 	}
 	if !approx(sumGross, 87000) || !approx(sumTDS, 6000) {
 		t.Errorf("ITR prefill OtherSources totals = (%.2f, %.2f), want (87000.00, 6000.00)", sumGross, sumTDS)
+	}
+}
+
+func TestParseRawPortalPrefillJSON(t *testing.T) {
+	tmp := t.TempDir()
+	rawPath := filepath.Join(tmp, "ABCDE1234F-Prefill-2026-sample.json")
+	rawJSON := `{
+  "personalInfo": {
+    "pan": "ABCDE1234F",
+    "dob": "1990-01-15",
+    "status": "I",
+    "assesseeName": {"firstName": "JANE", "surNameOrOrgName": "DOE"},
+    "filingStatus": {"residentialStatus": "RES"}
+  },
+  "form24q": {
+    "salaries": {
+      "salary": [{
+        "nameOfEmployer": "EXAMPLE TECH INDIA PVT LTD",
+        "tanOfEmployer": "BLRE12345A",
+        "addressDetail": {
+          "addrDetail": "Outer Ring Road",
+          "cityOrTownOrDistrict": "Bengaluru",
+          "stateCode": "15",
+          "pinCode": 560103
+        },
+        "salarys": {"salary": 2400000, "valueOfPerquisites": 400000, "profitsinLieuOfSalary": 0}
+      }]
+    },
+    "incomeDeductions": {
+      "salary": 2400000,
+      "perquisitesValue": 400000,
+      "profitsInSalary": 0,
+      "deductionUs16Ia": 75000,
+      "entertainmentAlw16Ii": 0,
+      "professionalTaxUs16Iii": 2400
+    },
+    "TotalAllwncExemptUs10": 50000,
+    "usrDeductUndChapVIAType": {
+      "section80C": 0,
+      "section80CCDEmployer": 120000,
+      "section80TTA": 10000
+    },
+    "intrstFrmSavingBank": 18500
+  },
+  "form26as": {
+    "tdsOnSalaries": {
+      "tdsOnSalary": [{
+        "totalTDSSal": 520000,
+        "incChrgSal": 2750000,
+        "employerOrDeductorOrCollectDetl": {
+          "tan": "BLRE12345A",
+          "employerOrDeductorOrCollecterName": "EXAMPLE TECH INDIA PVT LTD"
+        }
+      }]
+    },
+    "tdsOnOthThanSals": {"tdSonOthThanSal": []},
+    "taxPayments": {
+      "taxPayment": [
+        {"bsrCode": "0510308", "dateDep": "2025-12-15", "srlNoOfChaln": 12345, "amt": 50000}
+      ]
+    },
+    "scheduleOS": {"incOthThanOwnRaceHorse": {"dividendGross": 750}},
+    "incomeDeductionsOthersInc": [
+      {"othSrcOthAmount": 750, "othSrcNatureDesc": "DIV"},
+      {"othSrcOthAmount": 18500, "othSrcNatureDesc": "SAV"},
+      {"othSrcOthAmount": 4200, "othSrcNatureDesc": "IFD"}
+    ],
+    "intrstFrmTermDeposit": 4200
+  },
+  "insights": {
+    "intrstFrmSavingBank": 18500,
+    "intrstFrmTermDeposit": 4200,
+    "scheduleOS": {"incOthThanOwnRaceHorse": {"dividendGross": 750}},
+    "incomeDeductionsOthersInc": [
+      {"othSrcOthAmount": 750, "othSrcNatureDesc": "DIV"},
+      {"othSrcOthAmount": 18500, "othSrcNatureDesc": "SAV"},
+      {"othSrcOthAmount": 4200, "othSrcNatureDesc": "IFD"}
+    ]
+  },
+  "incDeductionsOthIncCPC": [{"itrAy": "2026", "othSrcOthAmount": 0, "othSrcNatureDesc": "TAX"}],
+  "lastFiledITR": {
+    "assetOutIndiaFlag": "YES",
+    "natOfEmployment": "OTH",
+    "scheduleHP": {
+      "propertyDetails": [
+        {
+          "ifLetOut": "L",
+          "propertyOwner": "SE",
+          "propCoOwnedFlg": "NO",
+          "asseseeShareProperty": 100,
+          "addressDetailWithZipCode": {
+            "addrDetail": "101 Residency Rd",
+            "cityOrTownOrDistrict": "Bengaluru",
+            "stateCode": "15",
+            "countryCode": "91",
+            "pinCode": 560025
+          },
+          "rentdetails": {
+            "annualLetableValue": 360000,
+            "localTaxes": 12000,
+            "intOnBorwCap": 150000
+          }
+        }
+      ]
+    },
+    "scheduleAMTC": {"scheduleAMTCDtls": [{"assYr": "2025-26", "gross": 99999}]},
+    "scheduleAL": {
+      "ImmovableDetails": [
+        {
+          "Description": "Apartment",
+          "Amount": 7500000,
+          "AddressAL": {
+            "ResidenceNo": "A110",
+            "ResidenceName": "Sample Heights",
+            "RoadOrStreet": "Main Road",
+            "LocalityOrArea": "South",
+            "CityOrTownOrDistrict": "BANGALORE",
+            "StateCode": "15",
+            "PinCode": "560062",
+            "CountryCode": "91"
+          }
+        }
+      ],
+      "MovableAsset": {
+        "CashInHand": 50000,
+        "DepositsInBank": 1000000,
+        "InsurancePolicies": 0,
+        "JewelleryBullionEtc": 500000,
+        "SharesAndSecurities": 1500000,
+        "ArchCollDrawPaintSulpArt": 0,
+        "VehiclYachtsBoatsAircrafts": 0,
+        "LoansAndAdvancesGiven": 0
+      }
+    },
+    "scheduleFA": {
+      "detailsForiegnBank": [
+        {
+          "zipCode": "02210",
+          "ownerStatus": "OWNER",
+          "addressOfBank": "245 Summer Street, Boston, MA",
+          "countryCode": "2",
+          "foreignAccountNumber": "ACC12345",
+          "countryName": "UNITED STATES OF AMERICA",
+          "bankname": "Fidelity Stock Plan Services",
+          "accOpenDate": "2018-08-05"
+        }
+      ],
+      "dtlsForeignEquityDebtInterest": [
+        {
+          "initialValOfInvstmnt": 402453,
+          "zipCode": "10504",
+          "countryCode": "2",
+          "natureOfEntity": "Co. listed on US stock exchange\t",
+          "nameOfEntity": "ACME\t Corp",
+          "peakBalanceDuringPeriod": 450000,
+          "countryName": "UNITED STATES OF AMERICA",
+          "interestAcquiringDate": "2023-01-17",
+          "addressOfEntity": "1 Main Rd, Armonk, NY"
+        }
+      ]
+    }
+  }
+}`
+	if err := os.WriteFile(rawPath, []byte(rawJSON), 0o644); err != nil {
+		t.Fatalf("write raw prefill: %v", err)
+	}
+
+	res, err := ImportFile(rawPath, "auto", "")
+	if err != nil {
+		t.Fatalf("ImportFile raw portal prefill failed: %v", err)
+	}
+	// Must produce exactly 1 merged salary record (no duplicate from form26as).
+	if len(res.Salaries) != 1 {
+		t.Fatalf("expected 1 salary row, got %d: %+v", len(res.Salaries), res.Salaries)
+	}
+	sal := res.Salaries[0]
+	if sal.EmployerTAN != "BLRE12345A" || sal.FinancialYear != "FY 2025-26" || sal.AssessmentYear != "AY 2026-27" {
+		t.Errorf("unexpected salary metadata: %+v", sal)
+	}
+	if sal.NatureOfEmployment != "OTH" || sal.EmployerCity != "Bengaluru" || sal.EmployerPinCode != "560103" {
+		t.Errorf("expected employer address and nature of employment, got: %+v", sal)
+	}
+	// New schedules auto-imported from raw portal prefill: House Property, Chapter VI-A, Tax Payments.
+	if len(res.HouseProperties) != 1 || res.HouseProperties[0].PropertyType != "L" || !approx(res.HouseProperties[0].GrossRentINR, 360000) {
+		t.Errorf("expected 1 HouseProperty from lastFiledITR.scheduleHP, got: %+v", res.HouseProperties)
+	}
+	if len(res.DeductionsVIA) != 2 {
+		t.Errorf("expected 2 non-zero DeductionsVIA rows (80CCD(2) & 80TTA), got: %+v", res.DeductionsVIA)
+	}
+	if len(res.TaxPayments) != 1 || res.TaxPayments[0].BSRCode != "0510308" || !approx(res.TaxPayments[0].AmountINR, 50000) {
+		t.Errorf("expected 1 TaxPayment challan from form26as.taxPayments, got: %+v", res.TaxPayments)
+	}
+	if !approx(sal.GrossSalary17_1, 2400000) || !approx(sal.Perquisites17_2, 400000) ||
+		!approx(sal.ExemptionsSec10, 50000) || !approx(sal.StandardDeduction, 75000) ||
+		!approx(sal.ProfessionalTax, 2400) || !approx(sal.ChapterVIADeductions, 130000) ||
+		!approx(sal.TDSDeducted, 520000) {
+		t.Errorf("unexpected salary figures: %+v", sal)
+	}
+
+	// Must produce exactly 3 OtherSources rows (Savings 18500, FD 4200, Dividend 750) without double-counting across form26as/insights/form24q.
+	if len(res.OtherSources) != 3 {
+		t.Fatalf("expected 3 OtherSources rows, got %d: %+v", len(res.OtherSources), res.OtherSources)
+	}
+	var sumOS float64
+	for _, o := range res.OtherSources {
+		sumOS += o.GrossAmountINR
+	}
+	if !approx(sumOS, 18500+4200+750) {
+		t.Errorf("OtherSources sum = %.2f, want 23450.00", sumOS)
+	}
+
+	// Schedule AL: 1 Immovable (7500000) + 4 non-zero Movable (50000 + 1000000 + 1500000 + 500000) = 5 rows.
+	if len(res.AssetsLiabilities) != 5 {
+		t.Fatalf("expected 5 AssetsLiabilities rows, got %d: %+v", len(res.AssetsLiabilities), res.AssetsLiabilities)
+	}
+	if res.AssetsLiabilities[0].Category != "Immovable Asset" || res.AssetsLiabilities[0].City != "BANGALORE" || !approx(res.AssetsLiabilities[0].CostOrAmountINR, 7500000) {
+		t.Errorf("unexpected first Schedule AL row: %+v", res.AssetsLiabilities[0])
+	}
+
+	// Schedule FA: 1 foreign bank account + 1 foreign equity holding = 2 rows, whitespace cleaned, USD left 0 (not INR!).
+	if len(res.Holdings) != 2 {
+		t.Fatalf("expected 2 Holdings rows from lastFiledITR.scheduleFA, got %d: %+v", len(res.Holdings), res.Holdings)
+	}
+	if res.Holdings[0].ForeignAccountNumber != "ACC12345" || res.Holdings[0].Country != "United States" ||
+		res.Holdings[0].CountryCode != "2" || res.Holdings[0].ZipCode != "02210" ||
+		res.Holdings[0].OwnerStatus != "OWNER" || !res.Holdings[0].HasAcqDate {
+		t.Errorf("unexpected foreign bank holding: %+v", res.Holdings[0])
+	}
+	if res.Holdings[1].EntityName != "ACME Corp" || res.Holdings[1].CountryCode != "2" || res.Holdings[1].ZipCode != "10504" ||
+		res.Holdings[1].InitialValueUSD != 0 || !strings.Contains(res.Holdings[1].Notes, "402453") {
+		t.Errorf("unexpected foreign equity holding: %+v", res.Holdings[1])
 	}
 }
 

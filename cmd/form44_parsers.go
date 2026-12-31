@@ -475,15 +475,16 @@ func ParseForm44Input(path, formatHint, defaultCurrency string) (ParseResult, er
 		if hasPartB {
 			return res, nil
 		}
-		// Check for incometax-tool workbook tabs (Dividends / Transactions).
+		// Check for incometax-tool workbook tabs (Foreign source of Income (FSI) / legacy Dividends / Transactions).
 		var foundITRTab bool
 		for _, sheet := range sheets {
-			if strings.EqualFold(strings.TrimSpace(sheet), "Dividends") {
+			trimmed := strings.TrimSpace(sheet)
+			if strings.EqualFold(trimmed, "Foreign source of Income (FSI)") || strings.EqualFold(trimmed, "Dividends") {
 				foundITRTab = true
 				evs, warns := parseIncomeTaxToolDividends(f, sheet, defCCY, baseName+":"+sheet)
 				res.Income = append(res.Income, evs...)
 				res.Warnings = append(res.Warnings, warns...)
-			} else if strings.EqualFold(strings.TrimSpace(sheet), "Transactions") {
+			} else if strings.EqualFold(trimmed, "Transactions") {
 				foundITRTab = true
 				evs, warns := parseIncomeTaxToolTransactions(f, sheet, defCCY, baseName+":"+sheet)
 				res.Income = append(res.Income, evs...)
@@ -1325,6 +1326,7 @@ func parseIncomeTaxToolDividends(f *excelize.File, sheet, defCCY, sourceName str
 	symbolCol := findHeaderIdx(headers, "symbol", "ticker")
 	entityCol := findHeaderIdx(headers, "entity name", "entity")
 	countryCol := findHeaderIdx(headers, "country")
+	countryCodeCol := findHeaderIdx(headers, "country code")
 	grossCol := findHeaderIdx(headers, "gross dividend (usd)", "gross dividend", "gross amount")
 	taxCol := findHeaderIdx(headers, "tax withheld (usd)", "tax withheld", "foreign tax")
 	notesCol := findHeaderIdx(headers, "notes")
@@ -1372,6 +1374,9 @@ func parseIncomeTaxToolDividends(f *excelize.File, sheet, defCCY, sourceName str
 		}
 
 		countryName, countryCode := normalizeCountry(getCell(row, countryCol))
+		if rawCode := strings.TrimSpace(getCell(row, countryCodeCol)); rawCode != "" && countryCode == "" {
+			countryCode = rawCode
+		}
 		src := getCell(row, notesCol)
 		if src == "" {
 			src = getCell(row, entityCol)

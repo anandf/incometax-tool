@@ -126,6 +126,53 @@ func inferFromPrefillJSON(data []byte, base string, p *Profile, salaryEst, other
 				if _, hasCG := sub["ScheduleCGFor23"]; hasCG {
 					p.HasSTCGOrOtherCG = true
 				}
+				if _, hasVDA := sub["ScheduleVDA"]; hasVDA {
+					p.HasSTCGOrOtherCG = true
+				}
+			}
+		}
+	} else if taxdocs.IsRawPortalPrefillJSON(root) {
+		*notes = append(*notes, fmt.Sprintf("%s: raw CBDT e-Filing portal Pre-fill JSON", base))
+		if pi, ok := root["personalInfo"].(map[string]any); ok {
+			if fs, ok := pi["filingStatus"].(map[string]any); ok {
+				if rs, ok := fs["residentialStatus"].(string); ok {
+					switch strings.ToUpper(strings.TrimSpace(rs)) {
+					case "NRI", "NR":
+						p.ResidentialStatus = "NRI"
+					case "RNOR", "NOR":
+						p.ResidentialStatus = "RNOR"
+					}
+				}
+			}
+		}
+		if f26, ok := root["form26as"].(map[string]any); ok {
+			if p44, ok := f26["persumptiveInc44ADA"].(map[string]any); ok {
+				if gr, ok := p44["grsReceipt"].(float64); ok && gr > 0 {
+					p.HasBusinessOrProfession = true
+					p.UsesPresumptiveScheme = true
+					*bizEst += gr * 0.50
+					*notes = append(*notes, fmt.Sprintf("%s: form26as shows Sec 44ADA gross receipts (₹%.0f)", base, gr))
+				}
+			}
+		}
+		if last, ok := root["lastFiledITR"].(map[string]any); ok {
+			if flag, ok := last["assetOutIndiaFlag"].(string); ok && strings.EqualFold(strings.TrimSpace(flag), "YES") {
+				p.HasForeignAssetsOrIncome = true
+				*notes = append(*notes, fmt.Sprintf("%s: lastFiledITR indicates foreign assets (assetOutIndiaFlag=YES)", base))
+			}
+			if hp, ok := last["scheduleHP"].(map[string]any); ok {
+				if props, ok := hp["propertyDetails"].([]any); ok && len(props) > 1 {
+					if len(props) > p.HousePropertiesCount {
+						p.HousePropertiesCount = len(props)
+					}
+					*notes = append(*notes, fmt.Sprintf("%s: lastFiledITR lists %d house properties", base, len(props)))
+				}
+			}
+			if dir, ok := last["compDirectorPrvYrFlg"].(string); ok && strings.EqualFold(strings.TrimSpace(dir), "Y") {
+				p.IsDirectorOrUnlistedEquity = true
+			}
+			if unl, ok := last["heldUnlistedEqShrPrYrFlg"].(string); ok && strings.EqualFold(strings.TrimSpace(unl), "Y") {
+				p.IsDirectorOrUnlistedEquity = true
 			}
 		}
 	}
@@ -259,8 +306,8 @@ func inferFromXLSX(path, base string, p *Profile, salaryEst, otherEst, bizEst *f
 		return nil, false
 	}
 
-	// Foreign asset sheets.
-	for _, sName := range []string{cfg.TransactionsSheet, cfg.DividendsSheet, cfg.HoldingsSheet} {
+	// Foreign asset / foreign source income sheets (new canonical names + legacy aliases).
+	for _, sName := range []string{cfg.TransactionsSheet, cfg.DividendsSheet, "Dividends", cfg.HoldingsSheet, "Holdings"} {
 		if _, ok := hasDataRows(sName); ok {
 			p.HasForeignAssetsOrIncome = true
 			*notes = append(*notes, fmt.Sprintf("%s: contains foreign data on %q sheet", base, sName))
@@ -372,6 +419,49 @@ func inferFromXLSX(path, base string, p *Profile, salaryEst, otherEst, bizEst *f
 				p.LTCG112AAmount += cls.Gain
 			} else if cls.Gain != 0 {
 				p.HasSTCGOrOtherCG = true
+			}
+		}
+	}
+
+	// Section 112 Property & Other Assets Capital Gains sheet (disqualifies ITR-1/ITR-4 -> ITR-2/ITR-3).
+	if rows, ok := hasDataRows(cfg.OtherAssetsCGSheet); ok {
+		p.HasSTCGOrOtherCG = true
+		*notes = append(*notes, fmt.Sprintf("%s: contains Section 112 capital gains on %q sheet", base, cfg.OtherAssetsCGSheet))
+		im := sections.BuildHeaderIndex(rows[0])
+		saleCol := sections.FindCol(im, cfg.OtherAssetsCGCols.SaleConsiderationINR)
+		costCol := sections.FindCol(im, cfg.OtherAssetsCGCols.CostOfAcquisitionINR)
+		for i := 1; i < len(rows); i++ {
+			if sections.IsEmptyRow(rows[i]) || strings.EqualFold(strings.TrimSpace(sections.GetCell(rows[i], 0)), "Total") {
+				continue
+			}
+			sv, _, _ := sections.ParseAmount(sections.GetCell(rows[i], saleCol))
+			cv, _, _ := sections.ParseAmount(sections.GetCell(rows[i], costCol))
+			if sv > cv {
+				*otherEst += sv - cv
+			}
+		}
+	}
+
+	// Virtual Digital Assets (VDA - Sec 115BBH) sheet (disqualifies ITR-1/ITR-4 -> ITR-2/ITR-3).
+	if rows, ok := hasDataRows(cfg.VDASheet); ok {
+		p.HasSTCGOrOtherCG = true
+		*notes = append(*notes, fmt.Sprintf("%s: contains Virtual Digital Assets (Schedule VDA) on %q sheet", base, cfg.VDASheet))
+		im := sections.BuildHeaderIndex(rows[0])
+		headCol := sections.FindCol(im, cfg.VDACols.HeadOfIncome)
+		saleCol := sections.FindCol(im, cfg.VDACols.SaleConsiderationINR)
+		costCol := sections.FindCol(im, cfg.VDACols.CostOfAcquisitionINR)
+		for i := 1; i < len(rows); i++ {
+			if sections.IsEmptyRow(rows[i]) || strings.EqualFold(strings.TrimSpace(sections.GetCell(rows[i], 0)), "Total") {
+				continue
+			}
+			if strings.Contains(strings.ToLower(sections.GetCell(rows[i], headCol)), "business") {
+				p.HasBusinessOrProfession = true
+				p.HasRegularBooksOrFO = true
+			}
+			sv, _, _ := sections.ParseAmount(sections.GetCell(rows[i], saleCol))
+			cv, _, _ := sections.ParseAmount(sections.GetCell(rows[i], costCol))
+			if sv > cv {
+				*otherEst += sv - cv
 			}
 		}
 	}

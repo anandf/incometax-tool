@@ -34,12 +34,13 @@ type Finding struct {
 
 // VerifyOptions configures offline verification of an ITR-1/2/3/4 JSON file.
 type VerifyOptions struct {
-	JSONPath     string
-	Form         itrform.Form   // Empty or Auto detects ITR1..ITR4 inside the JSON.
-	AY           AssessmentYear // Zero value defaults to CurrentAY(time.Now()).
-	WorkbookPath string         // Optional .xlsx workbook for cross-checking totals.
-	SchemaPath   string         // Optional CBDT JSON Schema file (or auto-discovered from cache dir).
-	CacheDir     string         // Optional override for schema cache directory.
+	JSONPath             string
+	Form                 itrform.Form   // Empty or Auto detects ITR1..ITR4 inside the JSON.
+	AY                   AssessmentYear // Zero value defaults to CurrentAY(time.Now()).
+	WorkbookPath         string         // Optional .xlsx workbook for cross-checking totals.
+	SchemaPath           string         // Optional CBDT JSON Schema file (or auto-discovered from cache/schemas dir).
+	CacheDir             string         // Optional override for schema cache directory.
+	DisableBundledSchema bool           // When true, skip auto-discovering repository schemas/<AY>/ files.
 }
 
 // VerifyResult contains the outcome and findings of offline verification.
@@ -174,12 +175,14 @@ func Verify(opts VerifyOptions) (*VerifyResult, error) {
 		verifyScheduleFA(body, prefix, ay, add)
 		verifyScheduleFSIAndTR1(body, prefix, add)
 		verifyScheduleCG(body, prefix, add)
+		verifyScheduleVDA(body, prefix, add)
 	case itrform.ITR3:
 		verifyScheduleS(body, prefix, add)
 		verifyScheduleOS(body, prefix, add)
 		verifyScheduleFA(body, prefix, ay, add)
 		verifyScheduleFSIAndTR1(body, prefix, add)
 		verifyScheduleCG(body, prefix, add)
+		verifyScheduleVDA(body, prefix, add)
 		verifyRegularBP(body, prefix, add)
 	}
 
@@ -195,6 +198,8 @@ func Verify(opts VerifyOptions) (*VerifyResult, error) {
 	// 5. Optional Layer 2 CBDT JSON Schema validation.
 	schemaPath := strings.TrimSpace(opts.SchemaPath)
 	if schemaPath == "" {
+		schemaName := fmt.Sprintf("%s_%s.json", detectedForm.JSONKey(), ay.Short())
+		var candidates []string
 		cacheDir := strings.TrimSpace(opts.CacheDir)
 		if cacheDir == "" {
 			if dir, err := os.UserCacheDir(); err == nil {
@@ -202,9 +207,28 @@ func Verify(opts VerifyOptions) (*VerifyResult, error) {
 			}
 		}
 		if cacheDir != "" {
-			cand := filepath.Join(cacheDir, fmt.Sprintf("%s_%s.json", detectedForm.JSONKey(), ay.Short()))
+			candidates = append(candidates,
+				filepath.Join(cacheDir, schemaName),
+				filepath.Join(cacheDir, ay.Short(), schemaName),
+			)
+		}
+		if !opts.DisableBundledSchema {
+			candidates = append(candidates,
+				filepath.Join("schemas", ay.Short(), schemaName),
+				filepath.Join("schemas", schemaName),
+			)
+			if exe, err := os.Executable(); err == nil {
+				exeDir := filepath.Dir(exe)
+				candidates = append(candidates,
+					filepath.Join(exeDir, "schemas", ay.Short(), schemaName),
+					filepath.Join(exeDir, "schemas", schemaName),
+				)
+			}
+		}
+		for _, cand := range candidates {
 			if info, err := os.Stat(cand); err == nil && !info.IsDir() {
 				schemaPath = cand
+				break
 			}
 		}
 	}
@@ -220,7 +244,7 @@ func Verify(opts VerifyOptions) (*VerifyResult, error) {
 		res.SchemaUsed = schemaPath
 		res.Findings = append(res.Findings, sFindings...)
 	} else {
-		add(SeverityInfo, "Schema", "$", fmt.Sprintf("no CBDT JSON Schema supplied (pass --schema <file.json> or place %s_%s.json in cache dir for strict schema validation)", detectedForm.JSONKey(), ay.Short()))
+		add(SeverityInfo, "Schema", "$", fmt.Sprintf("no CBDT JSON Schema supplied (pass --schema <file.json> or place %s_%s.json in schemas/%s/ or cache dir for strict schema validation)", detectedForm.JSONKey(), ay.Short(), ay.Short()))
 	}
 
 	return res, nil
@@ -234,6 +258,9 @@ func verifySimplifiedForm(form itrform.Form, body map[string]any, prefix string,
 	}
 	if _, hasFSI := body["ScheduleFSI"]; hasFSI {
 		add(SeverityError, "Eligibility", prefix+".ScheduleFSI", fmt.Sprintf("%s cannot include Foreign Source Income (ScheduleFSI); use ITR-2 or ITR-3", form))
+	}
+	if _, hasVDA := body["ScheduleVDA"]; hasVDA {
+		add(SeverityError, "Eligibility", prefix+".ScheduleVDA", fmt.Sprintf("%s cannot include Virtual Digital Assets (ScheduleVDA); use ITR-2 or ITR-3", form))
 	}
 	if inc, ok := body["IncomeDeductions"].(map[string]any); ok {
 		if ti := numVal0(inc["TotalIncome"]); ti > itrform.SimplifiedIncomeCap {
@@ -326,6 +353,9 @@ func verifyTDSArray(body map[string]any, prefix, objKey, arrKey string, add addF
 				add(SeverityError, objKey, fmt.Sprintf("%s.%s.%s[%d].TAN", prefix, objKey, arrKey, i), fmt.Sprintf("invalid deductor TAN %q", tan))
 			}
 		}
+		if tan := strings.ToUpper(strVal(m["TANOfDeductor"])); tan != "" && !reTAN.MatchString(tan) {
+			add(SeverityError, objKey, fmt.Sprintf("%s.%s.%s[%d].TANOfDeductor", prefix, objKey, arrKey, i), fmt.Sprintf("invalid deductor TAN %q", tan))
+		}
 	}
 }
 
@@ -357,9 +387,14 @@ func verifyScheduleS(body map[string]any, prefix string, add addFindingFn) {
 			add(SeverityError, "ScheduleS", prefix+".ScheduleS.TotalGrossSalary", fmt.Sprintf("TotalGrossSalary %.0f != sum of employers (%.0f)", totGross, sumGross))
 		}
 	}
-	if stdDed := numVal0(schedS["DeductionUs16ia"]); stdDed > 75000 {
-		add(SeverityWarning, "ScheduleS", prefix+".ScheduleS.DeductionUs16ia", fmt.Sprintf("Standard deduction %.0f exceeds ₹75,000 cap (New Regime)", stdDed))
+	stdDed := numVal0(schedS["DeductionUnderSection16ia"])
+	if stdDed == 0 {
+		stdDed = numVal0(schedS["DeductionUs16ia"])
 	}
+	if stdDed > 75000 {
+		add(SeverityWarning, "ScheduleS", prefix+".ScheduleS.DeductionUnderSection16ia", fmt.Sprintf("Standard deduction %.0f exceeds ₹75,000 cap (New Regime)", stdDed))
+	}
+	verifyTDSArray(body, prefix, "ScheduleTDS1", "TDSonSalary", add)
 	verifyTDSArray(body, prefix, "TDSonSalaries", "TDSonSalary", add)
 }
 
@@ -372,14 +407,27 @@ func verifyScheduleOS(body map[string]any, prefix string, add addFindingFn) {
 	if !ok {
 		return
 	}
-	if sav := numVal0(inc["IntrstFrmSavngBank"]); sav < 0 {
-		add(SeverityError, "ScheduleOS", prefix+".ScheduleOS.IncOthThanOwnRaceHorse.IntrstFrmSavngBank", "savings bank interest cannot be negative")
+	sav := numVal0(inc["IntrstFrmSavingBank"])
+	if sav == 0 {
+		sav = numVal0(inc["IntrstFrmSavngBank"])
+	}
+	if sav < 0 {
+		add(SeverityError, "ScheduleOS", prefix+".ScheduleOS.IncOthThanOwnRaceHorse.IntrstFrmSavingBank", "savings bank interest cannot be negative")
 	}
 	if fd := numVal0(inc["IntrstFrmTermDeposit"]); fd < 0 {
 		add(SeverityError, "ScheduleOS", prefix+".ScheduleOS.IncOthThanOwnRaceHorse.IntrstFrmTermDeposit", "term deposit interest cannot be negative")
 	}
 	divGross := numVal0(inc["DividendGross"])
-	if dtMap, ok := inc["DividendIncDt"].(map[string]any); ok {
+	if bbda, ok := schedOS["DividendIncUs115BBDA"].(map[string]any); ok {
+		if dtMap, ok := bbda["DateRange"].(map[string]any); ok {
+			bucketSum := numVal0(dtMap["Upto15Of6"]) + numVal0(dtMap["Upto15Of9"]) +
+				numVal0(dtMap["Up16Of9To15Of12"]) + numVal0(dtMap["Up16Of12To15Of3"]) + numVal0(dtMap["Up16Of3To31Of3"])
+			if math.Abs(divGross-bucketSum) > 2 {
+				add(SeverityError, "ScheduleOS", prefix+".ScheduleOS.DividendIncUs115BBDA.DateRange",
+					fmt.Sprintf("sum of 5 advance-tax dividend buckets (%.0f) != DividendGross (%.0f)", bucketSum, divGross))
+			}
+		}
+	} else if dtMap, ok := inc["DividendIncDt"].(map[string]any); ok {
 		bucketSum := numVal0(dtMap["UpTo15Of6"]) + numVal0(dtMap["UpTo15Of9"]) +
 			numVal0(dtMap["UpTo15Of12"]) + numVal0(dtMap["UpTo15Of3"]) + numVal0(dtMap["UpTo31Of3"])
 		if math.Abs(divGross-bucketSum) > 2 {
@@ -387,8 +435,9 @@ func verifyScheduleOS(body map[string]any, prefix string, add addFindingFn) {
 				fmt.Sprintf("sum of 5 advance-tax dividend buckets (%.0f) != DividendGross (%.0f)", bucketSum, divGross))
 		}
 	} else if divGross > 0 {
-		add(SeverityWarning, "ScheduleOS", prefix+".ScheduleOS.IncOthThanOwnRaceHorse.DividendIncDt", "DividendGross > 0 but 5 advance-tax quarterly buckets (DividendIncDt) are missing")
+		add(SeverityWarning, "ScheduleOS", prefix+".ScheduleOS.DividendIncUs115BBDA", "DividendGross > 0 but 5 advance-tax quarterly buckets are missing")
 	}
+	verifyTDSArray(body, prefix, "ScheduleTDS2", "TDSOthThanSalaryDtls", add)
 	verifyTDSArray(body, prefix, "TDSonOthThanSals", "TDSonOthThanSal", add)
 }
 
@@ -397,9 +446,14 @@ func verifyScheduleFA(body map[string]any, prefix string, ay AssessmentYear, add
 	if !ok {
 		return
 	}
-	arr, ok := schedFA["DetailsOfEquityAndDebtInterest"].([]any)
+	arrKey := "DtlsForeignEquityDebtInterest"
+	arr, ok := schedFA[arrKey].([]any)
 	if !ok {
-		return
+		arrKey = "DetailsOfEquityAndDebtInterest"
+		arr, ok = schedFA[arrKey].([]any)
+		if !ok {
+			return
+		}
 	}
 	cyEnd := time.Date(ay.CalendarYearForFA(), time.December, 31, 0, 0, 0, 0, time.UTC)
 
@@ -408,9 +462,13 @@ func verifyScheduleFA(body map[string]any, prefix string, ay AssessmentYear, add
 		if !ok {
 			continue
 		}
-		p := fmt.Sprintf("%s.ScheduleFA.DetailsOfEquityAndDebtInterest[%d]", prefix, i)
-		if strings.TrimSpace(strVal(m["CountryNameExcludingIndia"])) == "" {
-			add(SeverityError, "ScheduleFA", p+".CountryNameExcludingIndia", "missing CBDT country code")
+		p := fmt.Sprintf("%s.ScheduleFA.%s[%d]", prefix, arrKey, i)
+		cCode := strings.TrimSpace(strVal(m["CountryCodeExcludingIndia"]))
+		if cCode == "" {
+			cCode = strings.TrimSpace(strVal(m["CountryNameExcludingIndia"]))
+		}
+		if cCode == "" {
+			add(SeverityError, "ScheduleFA", p+".CountryCodeExcludingIndia", "missing CBDT country code")
 		}
 		if strings.TrimSpace(strVal(m["NameOfEntity"])) == "" {
 			add(SeverityError, "ScheduleFA", p+".NameOfEntity", "missing entity name")
@@ -418,15 +476,19 @@ func verifyScheduleFA(body map[string]any, prefix string, ay AssessmentYear, add
 		if strings.TrimSpace(strVal(m["AddressOfEntity"])) == "" {
 			add(SeverityWarning, "ScheduleFA", p+".AddressOfEntity", "missing entity address (required by CBDT portal)")
 		}
-		if acqStr := strings.TrimSpace(strVal(m["InterestAcqDate"])); acqStr != "" {
+		acqStr := strings.TrimSpace(strVal(m["InterestAcquiringDate"]))
+		if acqStr == "" {
+			acqStr = strings.TrimSpace(strVal(m["InterestAcqDate"]))
+		}
+		if acqStr != "" {
 			if dt, err := time.Parse("2006-01-02", acqStr); err != nil {
-				add(SeverityError, "ScheduleFA", p+".InterestAcqDate", fmt.Sprintf("invalid date %q (expected YYYY-MM-DD)", acqStr))
+				add(SeverityError, "ScheduleFA", p+".InterestAcquiringDate", fmt.Sprintf("invalid date %q (expected YYYY-MM-DD)", acqStr))
 			} else if dt.After(cyEnd) {
-				add(SeverityError, "ScheduleFA", p+".InterestAcqDate",
+				add(SeverityError, "ScheduleFA", p+".InterestAcquiringDate",
 					fmt.Sprintf("acquisition date %s is after Schedule FA calendar year end %s for %s", acqStr, cyEnd.Format("2006-01-02"), ay.Display()))
 			}
 		} else {
-			add(SeverityError, "ScheduleFA", p+".InterestAcqDate", "missing acquisition date")
+			add(SeverityError, "ScheduleFA", p+".InterestAcquiringDate", "missing acquisition date")
 		}
 
 		initV := numVal0(m["InitialValOfInvstmnt"])
@@ -454,8 +516,14 @@ func verifyScheduleFSIAndTR1(body map[string]any, prefix string, add addFindingF
 					continue
 				}
 				p := fmt.Sprintf("%s.ScheduleFSI.ScheduleFSIDtls[%d]", prefix, i)
-				paid := numVal0(m["TaxPaidOutsideIndia"])
-				relief := numVal0(m["TaxReliefOutsideIndia"])
+				var paid, relief float64
+				if cw, ok := m["TotalCountryWise"].(map[string]any); ok {
+					paid = numVal0(cw["TaxPaidOutsideInd"])
+					relief = numVal0(cw["TaxReliefinInd"])
+				} else {
+					paid = numVal0(m["TaxPaidOutsideIndia"])
+					relief = numVal0(m["TaxReliefOutsideIndia"])
+				}
 				if relief > paid+1 {
 					add(SeverityError, "ScheduleFSI", p+".TaxReliefOutsideIndia",
 						fmt.Sprintf("tax relief claimed (%.0f) exceeds foreign tax paid (%.0f)", relief, paid))
@@ -468,11 +536,15 @@ func verifyScheduleFSIAndTR1(body map[string]any, prefix string, add addFindingF
 	hasTR1 := false
 	if tr1, ok := body["ScheduleTR1"].(map[string]any); ok {
 		hasTR1 = true
-		trRelief = numVal0(tr1["TotalTaxRelief"])
+		if _, hasNew := tr1["TotalTaxReliefOutsideIndia"]; hasNew {
+			trRelief = numVal0(tr1["TotalTaxReliefOutsideIndia"])
+		} else {
+			trRelief = numVal0(tr1["TotalTaxRelief"])
+		}
 	}
 	if hasFSI && hasTR1 && math.Abs(fsiRelief-trRelief) > 2 {
-		add(SeverityError, "ScheduleTR1", prefix+".ScheduleTR1.TotalTaxRelief",
-			fmt.Sprintf("ScheduleTR1 TotalTaxRelief (%.0f) != sum of ScheduleFSI TaxReliefOutsideIndia (%.0f)", trRelief, fsiRelief))
+		add(SeverityError, "ScheduleTR1", prefix+".ScheduleTR1.TotalTaxReliefOutsideIndia",
+			fmt.Sprintf("ScheduleTR1 TotalTaxReliefOutsideIndia (%.0f) != sum of ScheduleFSI TaxReliefinInd (%.0f)", trRelief, fsiRelief))
 	}
 	if trRelief > 0 {
 		add(SeverityInfo, "ScheduleTR1", prefix+".ScheduleTR1", "Foreign Tax Credit claimed: ensure Form 67 is filed on the e-Filing portal before submitting return")
@@ -482,18 +554,26 @@ func verifyScheduleFSIAndTR1(body map[string]any, prefix string, add addFindingF
 func verifyScheduleCG(body map[string]any, prefix string, add addFindingFn) {
 	if cg, ok := body["ScheduleCGFor23"].(map[string]any); ok {
 		if st, ok := cg["ShortTermCapGainFor23"].(map[string]any); ok {
-			sum := numVal0(st["EquityMFonSTT111APre23Jul"]) + numVal0(st["EquityMFonSTT111APost23Jul"]) + numVal0(st["ShortTermCapGainSlab"])
-			if tot := numVal0(st["TotalSTCG"]); tot != 0 && math.Abs(tot-sum) > 2 {
-				add(SeverityError, "ScheduleCG", prefix+".ScheduleCGFor23.ShortTermCapGainFor23.TotalSTCG",
-					fmt.Sprintf("TotalSTCG (%.0f) != sum of STCG components (%.0f)", tot, sum))
+			if _, hasOld := st["EquityMFonSTT111APre23Jul"]; hasOld {
+				sum := numVal0(st["EquityMFonSTT111APre23Jul"]) + numVal0(st["EquityMFonSTT111APost23Jul"]) + numVal0(st["ShortTermCapGainSlab"])
+				if tot := numVal0(st["TotalSTCG"]); tot != 0 && math.Abs(tot-sum) > 2 {
+					add(SeverityError, "ScheduleCG", prefix+".ScheduleCGFor23.ShortTermCapGainFor23.TotalSTCG",
+						fmt.Sprintf("TotalSTCG (%.0f) != sum of STCG components (%.0f)", tot, sum))
+				}
 			}
+			verifyLandBuildDetails(st, prefix+".ScheduleCGFor23.ShortTermCapGainFor23", add)
 		}
 		if lt, ok := cg["LongTermCapGain23"].(map[string]any); ok {
-			sum := numVal0(lt["SaleOfEquity112APre23Jul"]) + numVal0(lt["SaleOfEquity112APost23Jul"]) + numVal0(lt["LongTermCapGainOther"])
-			if tot := numVal0(lt["TotalLTCG"]); tot != 0 && math.Abs(tot-sum) > 2 {
-				add(SeverityError, "ScheduleCG", prefix+".ScheduleCGFor23.LongTermCapGain23.TotalLTCG",
-					fmt.Sprintf("TotalLTCG (%.0f) != sum of LTCG components (%.0f)", tot, sum))
+			if _, hasOld := lt["SaleOfEquity112APre23Jul"]; hasOld {
+				sum := numVal0(lt["SaleOfEquity112APre23Jul"]) + numVal0(lt["SaleOfEquity112APost23Jul"]) +
+					numVal0(lt["SaleOfOtherAssets112Pre23Jul"]) + numVal0(lt["SaleOfOtherAssets112Post23Jul"]) +
+					numVal0(lt["LongTermCapGainOther"])
+				if tot := numVal0(lt["TotalLTCG"]); tot != 0 && math.Abs(tot-sum) > 2 {
+					add(SeverityError, "ScheduleCG", prefix+".ScheduleCGFor23.LongTermCapGain23.TotalLTCG",
+						fmt.Sprintf("TotalLTCG (%.0f) != sum of LTCG components (%.0f)", tot, sum))
+				}
 			}
+			verifyLandBuildDetails(lt, prefix+".ScheduleCGFor23.LongTermCapGain23", add)
 		}
 	}
 	if s112a, ok := body["Schedule112A"].(map[string]any); ok {
@@ -504,18 +584,154 @@ func verifyScheduleCG(body map[string]any, prefix string, add addFindingFn) {
 					continue
 				}
 				p := fmt.Sprintf("%s.Schedule112A.Schedule112ADtls[%d]", prefix, i)
-				if isin := strings.ToUpper(strVal(m["ISINCode"])); isin != "" && !reISIN.MatchString(isin) {
+				if isin := strings.ToUpper(strVal(m["ISINCode"])); isin != "" && isin != "INNOTREQUIRD" && !reISIN.MatchString(isin) {
 					add(SeverityError, "Schedule112A", p+".ISINCode", fmt.Sprintf("invalid Indian ISIN %q (expected ^IN[A-Z0-9]{10}$)", isin))
 				}
-				fvc := numVal0(m["FullValueConsd"])
+				fvc := numVal0(m["TotSaleValue"])
+				if fvc == 0 {
+					fvc = numVal0(m["FullValueConsd"])
+				}
 				ded := numVal0(m["TotalDeductions"])
 				bal := numVal0(m["Balance"])
 				if math.Abs((fvc-ded)-bal) > 2 {
 					add(SeverityError, "Schedule112A", p+".Balance",
-						fmt.Sprintf("Balance (%.0f) != FullValueConsd (%.0f) - TotalDeductions (%.0f)", bal, fvc, ded))
+						fmt.Sprintf("Balance (%.0f) != TotSaleValue (%.0f) - TotalDeductions (%.0f)", bal, fvc, ded))
 				}
 			}
 		}
+	}
+}
+
+func verifyLandBuildDetails(parent map[string]any, pathPrefix string, add addFindingFn) {
+	lb, ok := parent["SaleofLandBuild"].(map[string]any)
+	if !ok {
+		return
+	}
+	arr, ok := lb["SaleofLandBuildDtls"].([]any)
+	if !ok {
+		return
+	}
+	for i, item := range arr {
+		m, ok := item.(map[string]any)
+		if !ok {
+			continue
+		}
+		p := fmt.Sprintf("%s.SaleofLandBuild.SaleofLandBuildDtls[%d]", pathPrefix, i)
+		if pan := strings.ToUpper(strings.TrimSpace(strVal(m["BuyerPAN"]))); pan != "" && !rePAN.MatchString(pan) {
+			add(SeverityError, "ScheduleCG", p+".BuyerPAN", fmt.Sprintf("invalid buyer PAN %q", pan))
+		}
+		acqStr := strings.TrimSpace(strVal(m["DateofPurchase"]))
+		if acqStr == "" {
+			acqStr = strings.TrimSpace(strVal(m["DateOfAcquisition"]))
+		}
+		saleStr := strings.TrimSpace(strVal(m["DateofSale"]))
+		if saleStr == "" {
+			saleStr = strings.TrimSpace(strVal(m["DateOfSale"]))
+		}
+		var acqDt, saleDt time.Time
+		var hasAcq, hasSale bool
+		if acqStr != "" {
+			if dt, err := time.Parse("2006-01-02", acqStr); err != nil {
+				add(SeverityError, "ScheduleCG", p+".DateofPurchase", fmt.Sprintf("invalid acquisition date %q (expected YYYY-MM-DD)", acqStr))
+			} else {
+				acqDt, hasAcq = dt, true
+			}
+		}
+		if saleStr != "" {
+			if dt, err := time.Parse("2006-01-02", saleStr); err != nil {
+				add(SeverityError, "ScheduleCG", p+".DateofSale", fmt.Sprintf("invalid sale date %q (expected YYYY-MM-DD)", saleStr))
+			} else {
+				saleDt, hasSale = dt, true
+			}
+		}
+		if hasAcq && hasSale && saleDt.Before(acqDt) {
+			add(SeverityError, "ScheduleCG", p+".DateofSale",
+				fmt.Sprintf("sale date %s is earlier than acquisition date %s", saleStr, acqStr))
+		}
+	}
+}
+
+func verifyScheduleVDA(body map[string]any, prefix string, add addFindingFn) {
+	vda, ok := body["ScheduleVDA"].(map[string]any)
+	if !ok {
+		return
+	}
+	arrKey := "ScheduleVDADtls"
+	arr, ok := vda[arrKey].([]any)
+	if !ok {
+		arrKey = "VDAIncomeDtls"
+		arr, ok = vda[arrKey].([]any)
+		if !ok {
+			return
+		}
+	}
+	var sumIncome float64
+	for i, item := range arr {
+		m, ok := item.(map[string]any)
+		if !ok {
+			continue
+		}
+		p := fmt.Sprintf("%s.ScheduleVDA.%s[%d]", prefix, arrKey, i)
+		acqStr := strings.TrimSpace(strVal(m["DateofAcquisition"]))
+		if acqStr == "" {
+			acqStr = strings.TrimSpace(strVal(m["DateOfAcquisition"]))
+		}
+		trfStr := strings.TrimSpace(strVal(m["DateofTransfer"]))
+		if trfStr == "" {
+			trfStr = strings.TrimSpace(strVal(m["DateOfTransfer"]))
+		}
+		var acqDt, trfDt time.Time
+		var hasAcq, hasTrf bool
+		if acqStr == "" {
+			add(SeverityError, "ScheduleVDA", p+".DateofAcquisition", "missing DateofAcquisition")
+		} else if dt, err := time.Parse("2006-01-02", acqStr); err != nil {
+			add(SeverityError, "ScheduleVDA", p+".DateofAcquisition", fmt.Sprintf("invalid acquisition date %q (expected YYYY-MM-DD)", acqStr))
+		} else {
+			acqDt, hasAcq = dt, true
+		}
+		if trfStr == "" {
+			add(SeverityError, "ScheduleVDA", p+".DateofTransfer", "missing DateofTransfer")
+		} else if dt, err := time.Parse("2006-01-02", trfStr); err != nil {
+			add(SeverityError, "ScheduleVDA", p+".DateofTransfer", fmt.Sprintf("invalid transfer date %q (expected YYYY-MM-DD)", trfStr))
+		} else {
+			trfDt, hasTrf = dt, true
+		}
+		if hasAcq && hasTrf && trfDt.Before(acqDt) {
+			add(SeverityError, "ScheduleVDA", p+".DateofTransfer",
+				fmt.Sprintf("transfer date %s is earlier than acquisition date %s", trfStr, acqStr))
+		}
+
+		cost := numVal0(m["AcquisitionCost"])
+		if _, hasNew := m["AcquisitionCost"]; !hasNew {
+			cost = numVal0(m["CostOfAcquisition"])
+		}
+		consid := numVal0(m["ConsidReceived"])
+		if _, hasNew := m["ConsidReceived"]; !hasNew {
+			consid = numVal0(m["ConsiderationRec"])
+		}
+		inc := numVal0(m["IncomeFromVDA"])
+		if _, hasNew := m["IncomeFromVDA"]; !hasNew {
+			inc = numVal0(m["IncomeUnderVDA"])
+		}
+		if inc < 0 {
+			add(SeverityError, "ScheduleVDA", p+".IncomeFromVDA",
+				fmt.Sprintf("IncomeFromVDA (%.0f) cannot be negative (Sec 115BBH(2)(b) disallows VDA loss set-off)", inc))
+		} else {
+			expected := math.Max(0, consid-cost)
+			if math.Abs(inc-expected) > 2 {
+				add(SeverityError, "ScheduleVDA", p+".IncomeFromVDA",
+					fmt.Sprintf("IncomeFromVDA (%.0f) != max(0, ConsidReceived %.0f - AcquisitionCost %.0f) = %.0f", inc, consid, cost, expected))
+			}
+		}
+		sumIncome += inc
+	}
+	tot := numVal0(vda["TotIncCapGain"])
+	if _, hasNew := vda["TotIncCapGain"]; !hasNew {
+		tot = numVal0(vda["TotalVDAIncome"])
+	}
+	if math.Abs(tot-sumIncome) > 2 {
+		add(SeverityError, "ScheduleVDA", prefix+".ScheduleVDA.TotIncCapGain",
+			fmt.Sprintf("TotIncCapGain (%.0f) != sum of VDA incomes (%.0f)", tot, sumIncome))
 	}
 }
 
@@ -566,30 +782,117 @@ func reconcileWithWorkbook(wbPath string, form itrform.Form, body map[string]any
 	if schedS, ok := body["ScheduleS"].(map[string]any); ok {
 		check("Income Chargeable under Salary (INR)", prefix+".ScheduleS.TotIncUnderHeadSalaries", numVal0(schedS["TotIncUnderHeadSalaries"]))
 	}
+	if schedHP, ok := body["ScheduleHP"].(map[string]any); ok {
+		check("Income Chargeable under House Property (INR)", prefix+".ScheduleHP.TotalIncomeChargeableUnHP", numVal0(schedHP["TotalIncomeChargeableUnHP"]))
+	}
 	if schedOS, ok := body["ScheduleOS"].(map[string]any); ok {
 		if inc, ok := schedOS["IncOthThanOwnRaceHorse"].(map[string]any); ok {
-			check("Savings Bank Interest (INR)", prefix+".ScheduleOS.IncOthThanOwnRaceHorse.IntrstFrmSavngBank", numVal0(inc["IntrstFrmSavngBank"]))
+			sav := numVal0(inc["IntrstFrmSavingBank"])
+			if sav == 0 {
+				sav = numVal0(inc["IntrstFrmSavngBank"])
+			}
+			check("Savings Bank Interest (INR)", prefix+".ScheduleOS.IncOthThanOwnRaceHorse.IntrstFrmSavingBank", sav)
 			check("Term Deposit / FD Interest (INR)", prefix+".ScheduleOS.IncOthThanOwnRaceHorse.IntrstFrmTermDeposit", numVal0(inc["IntrstFrmTermDeposit"]))
 		}
 	}
 	if schedFA, ok := body["ScheduleFA"].(map[string]any); ok {
-		if arr, ok := schedFA["DetailsOfEquityAndDebtInterest"].([]any); ok {
-			var closeSum float64
-			for _, it := range arr {
+		var closeSum float64
+		hasFA := false
+		arr, ok := schedFA["DtlsForeignEquityDebtInterest"].([]any)
+		if !ok {
+			arr, _ = schedFA["DetailsOfEquityAndDebtInterest"].([]any)
+		}
+		for _, it := range arr {
+			if m, ok := it.(map[string]any); ok {
+				closeSum += numVal0(m["ClosingBalance"])
+				hasFA = true
+			}
+		}
+		if bankArr, ok := schedFA["DetailsForiegnBank"].([]any); ok {
+			for _, it := range bankArr {
 				if m, ok := it.(map[string]any); ok {
 					closeSum += numVal0(m["ClosingBalance"])
+					hasFA = true
 				}
 			}
-			check("Total Foreign Assets Closing Value (INR)", prefix+".ScheduleFA.DetailsOfEquityAndDebtInterest", closeSum)
+		}
+		if hasFA {
+			check("Total Foreign Assets Closing Value (INR)", prefix+".ScheduleFA", closeSum)
 		}
 	}
 	if cg, ok := body["ScheduleCGFor23"].(map[string]any); ok {
 		if st, ok := cg["ShortTermCapGainFor23"].(map[string]any); ok {
-			check("STCG u/s 111A (INR)", prefix+".ScheduleCGFor23.ShortTermCapGainFor23", numVal0(st["EquityMFonSTT111APre23Jul"])+numVal0(st["EquityMFonSTT111APost23Jul"]))
+			var st111A float64
+			if eqArr, ok := st["EquityMFonSTT"].([]any); ok {
+				for _, it := range eqArr {
+					if m, ok := it.(map[string]any); ok {
+						if d, ok := m["EquityMFonSTTDtls"].(map[string]any); ok {
+							st111A += numVal0(d["CapgainonAssets"])
+						}
+					}
+				}
+			} else {
+				st111A = numVal0(st["EquityMFonSTT111APre23Jul"]) + numVal0(st["EquityMFonSTT111APost23Jul"])
+			}
+			check("STCG u/s 111A (INR)", prefix+".ScheduleCGFor23.ShortTermCapGainFor23", st111A)
 		}
 		if lt, ok := cg["LongTermCapGain23"].(map[string]any); ok {
-			check("LTCG u/s 112A (INR)", prefix+".ScheduleCGFor23.LongTermCapGain23", numVal0(lt["SaleOfEquity112APre23Jul"])+numVal0(lt["SaleOfEquity112APost23Jul"]))
+			if eq112A, ok := lt["SaleOfEquityShareUs112A"].(map[string]any); ok {
+				check("LTCG u/s 112A (INR)", prefix+".ScheduleCGFor23.LongTermCapGain23.SaleOfEquityShareUs112A", numVal0(eq112A["CapgainonAssets"]))
+			} else {
+				check("LTCG u/s 112A (INR)", prefix+".ScheduleCGFor23.LongTermCapGain23", numVal0(lt["SaleOfEquity112APre23Jul"])+numVal0(lt["SaleOfEquity112APost23Jul"]))
+			}
+			if _, hasNew := lt["SaleOfEquityShareUs112A"]; hasNew {
+				var lt112 float64
+				if slb, ok := lt["SaleofLandBuild"].(map[string]any); ok {
+					lt112 += numVal0(slb["TotalLTCGImmblPrprty"])
+				} else if _, hasOld := lt["TotalLTCGImmblPrprty"]; hasOld {
+					lt112 += numVal0(lt["TotalLTCGImmblPrprty"])
+				}
+				if naWrap, ok := lt["SaleofAssetNADtls"].(map[string]any); ok {
+					if na, ok := naWrap["SaleofAssetNA"].(map[string]any); ok {
+						lt112 += numVal0(na["CapgainonAssets"])
+					}
+				}
+				check("LTCG u/s 112 (Property & Other Assets) (INR)", prefix+".ScheduleCGFor23.LongTermCapGain23", lt112)
+			} else {
+				check("LTCG u/s 112 (Property & Other Assets) (INR)", prefix+".ScheduleCGFor23.LongTermCapGain23", numVal0(lt["SaleOfOtherAssets112Pre23Jul"])+numVal0(lt["SaleOfOtherAssets112Post23Jul"]))
+			}
 		}
+	}
+	if vda, ok := body["ScheduleVDA"].(map[string]any); ok {
+		tot := numVal0(vda["TotIncCapGain"])
+		if _, hasNew := vda["TotIncCapGain"]; !hasNew {
+			tot = numVal0(vda["TotalVDAIncome"])
+		}
+		check("Taxable VDA Income u/s 115BBH (INR)", prefix+".ScheduleVDA.TotIncCapGain", tot)
+	}
+	if via, ok := body["ScheduleVIA"].(map[string]any); ok {
+		if ded, ok := via["DeductUndChapVIA"].(map[string]any); ok {
+			check("Total Eligible Chapter VI-A Deductions (INR)", prefix+".ScheduleVIA.DeductUndChapVIA.TotalChapVIADeductions", numVal0(ded["TotalChapVIADeductions"]))
+		}
+	}
+	if ei, ok := body["ScheduleEI"].(map[string]any); ok {
+		check("Total Exempt Income (INR)", prefix+".ScheduleEI.TotalExemptInc", numVal0(ei["TotalExemptInc"]))
+	}
+	if it, ok := body["ScheduleIT"].(map[string]any); ok {
+		check("Total Advance & Self-Assessment Tax Paid (INR)", prefix+".ScheduleIT.TotalTaxPayments", numVal0(it["TotalTaxPayments"]))
+	}
+	if al, ok := body["ScheduleAL"].(map[string]any); ok {
+		var totAL float64
+		if arr, ok := al["ImmovableDetails"].([]any); ok {
+			for _, it := range arr {
+				if m, ok := it.(map[string]any); ok {
+					totAL += numVal0(m["Amount"])
+				}
+			}
+		}
+		if mov, ok := al["MovableAsset"].(map[string]any); ok {
+			for _, v := range mov {
+				totAL += numVal0(v)
+			}
+		}
+		check("Total Assets (Schedule AL) (INR)", prefix+".ScheduleAL", totAL)
 	}
 	if bp, ok := body["ScheduleBP"].(map[string]any); ok && form == itrform.ITR3 {
 		check("Business & Profession Net Profit (INR)", prefix+".ScheduleBP.NetProfitFromBP", numVal0(bp["NetProfitFromBP"]))

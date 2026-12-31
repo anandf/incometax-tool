@@ -17,8 +17,8 @@ func init() {
 	Register(&foreignHoldingsSection{})
 }
 
-func (s *foreignHoldingsSection) ID() string   { return "foreign-holdings" }
-func (s *foreignHoldingsSection) Name() string { return "Foreign Holdings (Schedule FA)" }
+func (s *foreignHoldingsSection) ID() string       { return "foreign-holdings" }
+func (s *foreignHoldingsSection) Name() string     { return "Foreign Assets (FA)" }
 func (s *foreignHoldingsSection) Order() int       { return 30 }
 func (s *foreignHoldingsSection) RequiresFX() bool { return true }
 func (s *foreignHoldingsSection) InputSheet(cfg config.Config) string {
@@ -26,13 +26,53 @@ func (s *foreignHoldingsSection) InputSheet(cfg config.Config) string {
 }
 
 func (s *foreignHoldingsSection) HasData(ctx *Context) bool {
-	return FindSheetName(ctx.File, ctx.Config.HoldingsSheet) != "" ||
-		len(ctx.Transactions) > 0 ||
-		len(ctx.Dividends) > 0
+	if sheet := FindHoldingsSheet(ctx.File, ctx.Config); sheet != "" && SheetHasDataRows(ctx.File, sheet) {
+		return true
+	}
+	return len(ctx.Transactions) > 0 || len(ctx.Dividends) > 0
+}
+
+// HoldingsSheetNeedsFX reports whether the Foreign Assets (FA) sheet contains any non-zero USD value
+// that requires SBI TT Buying rate conversion. Carried-over metadata rows with blank USD cells
+// do not require FX until USD valuations are entered.
+func HoldingsSheetNeedsFX(f *excelize.File, cfg config.Config) bool {
+	sheet := FindHoldingsSheet(f, cfg)
+	if sheet == "" {
+		return false
+	}
+	rows, err := f.GetRows(sheet)
+	if err != nil || len(rows) <= 1 {
+		return false
+	}
+	idxMap := BuildHeaderIndex(rows[0])
+	cols := cfg.HoldingsCols
+	usdCols := []int{
+		FindCol(idxMap, cols.InitialValueUSD),
+		FindCol(idxMap, cols.PeakValueUSD),
+		FindCol(idxMap, cols.ClosingValueUSD),
+		FindCol(idxMap, cols.GrossInterestUSD),
+		FindCol(idxMap, cols.GrossDividendsUSD),
+		FindCol(idxMap, cols.GrossSaleProceedsUSD),
+	}
+	for rIdx := 1; rIdx < len(rows); rIdx++ {
+		row := rows[rIdx]
+		if IsEmptyRow(row) || strings.EqualFold(strings.TrimSpace(GetCell(row, 0)), "Total") {
+			continue
+		}
+		for _, c := range usdCols {
+			if c == -1 {
+				continue
+			}
+			if v, ok, err := ParseAmount(GetCell(row, c)); err == nil && ok && v != 0 {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 func (s *foreignHoldingsSection) Process(ctx *Context) (int, []SummaryItem, error) {
-	sheet := FindSheetName(ctx.File, ctx.Config.HoldingsSheet)
+	sheet := FindHoldingsSheet(ctx.File, ctx.Config)
 	var holds []EnrichedHolding
 
 	if sheet != "" {
@@ -84,16 +124,22 @@ func processHoldingsSheet(ctx *Context, sheet string) ([]EnrichedHolding, error)
 	symCol := FindCol(idxMap, cols.Symbol)
 	entityCol := FindCol(idxMap, cols.EntityName)
 	addrCol := FindCol(idxMap, cols.EntityAddress)
+	zipCol := FindCol(idxMap, cols.ZipCode)
 	countryCol := FindCol(idxMap, cols.Country)
+	countryCodeCol := FindCol(idxMap, cols.CountryCode)
 	natureCol := FindCol(idxMap, cols.NatureOfInterest)
+	ownerCol := FindCol(idxMap, cols.OwnerStatus)
+	acctCol := FindCol(idxMap, cols.ForeignAccountNumber)
 	acqDateCol := FindCol(idxMap, cols.AcquisitionDate)
 	initUSDCol := FindCol(idxMap, cols.InitialValueUSD)
 	peakDateCol := FindCol(idxMap, cols.PeakDate)
 	peakUSDCol := FindCol(idxMap, cols.PeakValueUSD)
 	closeDateCol := FindCol(idxMap, cols.ClosingDate)
 	closeUSDCol := FindCol(idxMap, cols.ClosingValueUSD)
+	grossIntCol := FindCol(idxMap, cols.GrossInterestUSD)
 	grossDivCol := FindCol(idxMap, cols.GrossDividendsUSD)
 	grossSaleCol := FindCol(idxMap, cols.GrossSaleProceedsUSD)
+	notesCol := FindCol(idxMap, cols.Notes)
 
 	baseCols := len(rows[0])
 	outHeaders := []string{
@@ -116,20 +162,25 @@ func processHoldingsSheet(ctx *Context, sheet string) ([]EnrichedHolding, error)
 		}
 		excelRow := rIdx + 1
 		h := EnrichedHolding{
-			Symbol:           strings.TrimSpace(GetCell(row, symCol)),
-			EntityName:       strings.TrimSpace(GetCell(row, entityCol)),
-			EntityAddress:    strings.TrimSpace(GetCell(row, addrCol)),
-			Country:          DefaultStr(strings.TrimSpace(GetCell(row, countryCol)), "Unknown"),
-			NatureOfInterest: strings.TrimSpace(GetCell(row, natureCol)),
+			Symbol:               strings.TrimSpace(GetCell(row, symCol)),
+			EntityName:           strings.TrimSpace(GetCell(row, entityCol)),
+			EntityAddress:        strings.TrimSpace(GetCell(row, addrCol)),
+			ZipCode:              strings.TrimSpace(GetCell(row, zipCol)),
+			Country:              DefaultStr(strings.TrimSpace(GetCell(row, countryCol)), "Unknown"),
+			CountryCode:          strings.TrimSpace(GetCell(row, countryCodeCol)),
+			NatureOfInterest:     strings.TrimSpace(GetCell(row, natureCol)),
+			OwnerStatus:          strings.TrimSpace(GetCell(row, ownerCol)),
+			ForeignAccountNumber: strings.TrimSpace(GetCell(row, acctCol)),
+			Notes:                strings.TrimSpace(GetCell(row, notesCol)),
 		}
-		if h.Symbol == "" && h.EntityName == "" {
+		if h.Symbol == "" && h.EntityName == "" && h.ForeignAccountNumber == "" {
 			continue
 		}
 
 		// Asset valuation dates in Schedule FA always use exact date (with prior business day fallback).
 		convertVal := func(dateColIdx, usdColIdx, outStartCol int, fieldName string) (time.Time, bool, float64, float64, float64, error) {
 			rawDate := strings.TrimSpace(GetCell(row, dateColIdx))
-			usdVal, _, err := ParseAmount(GetCell(row, usdColIdx))
+			usdVal, hasUSD, err := ParseAmount(GetCell(row, usdColIdx))
 			if err != nil {
 				return time.Time{}, false, 0, 0, 0, fmt.Errorf("sheet %q row %d %s USD: %w", sheet, excelRow, fieldName, err)
 			}
@@ -139,6 +190,14 @@ func processHoldingsSheet(ctx *Context, sheet string) ([]EnrichedHolding, error)
 			dt, err := ParseExcelDate(f, sheet, CellName(dateColIdx+1, excelRow), rawDate)
 			if err != nil {
 				return time.Time{}, false, 0, 0, 0, fmt.Errorf("sheet %q row %d %s date: %w", sheet, excelRow, fieldName, err)
+			}
+			// If USD value is blank (e.g. carried-over Schedule FA metadata awaiting current-CY USD amounts),
+			// keep the parsed date without requiring an SBI FX lookup.
+			if !hasUSD && usdVal == 0 {
+				return dt, true, 0, 0, 0, nil
+			}
+			if ctx.Store == nil {
+				return time.Time{}, false, 0, 0, 0, fmt.Errorf("sheet %q row %d %s: rate store is required for USD-to-INR conversion", sheet, excelRow, fieldName)
 			}
 			res, err := ctx.Store.Lookup(dt, sbirates.ModeExactDate)
 			if err != nil {
@@ -182,6 +241,12 @@ func processHoldingsSheet(ctx *Context, sheet string) ([]EnrichedHolding, error)
 		}
 		h.SaleRate = h.DivRate
 
+		if intUSD, ok, err := ParseAmount(GetCell(row, grossIntCol)); err != nil {
+			return nil, fmt.Errorf("sheet %q row %d gross interest: %w", sheet, excelRow, err)
+		} else if ok {
+			h.GrossInterestUSD = intUSD
+			h.HasGrossInterest = true
+		}
 		if divUSD, ok, err := ParseAmount(GetCell(row, grossDivCol)); err != nil {
 			return nil, fmt.Errorf("sheet %q row %d gross dividends: %w", sheet, excelRow, err)
 		} else if ok {
@@ -241,6 +306,7 @@ func buildScheduleFASummarySheet(f *excelize.File, holds []EnrichedHolding, txs 
 			"Peak Date", "Peak Value (USD)", "Peak Value (INR)",
 			"Closing Date", "Closing Value (USD)", "Closing Value (INR)",
 			"Total Gross Amount Paid/Credited (INR)", "Total Gross Proceeds from Sale/Redemption (INR)",
+			"Country Code", "ZIP Code", "Owner Status", "Foreign Account Number",
 		}
 		for i, h := range headers {
 			_ = f.SetCellValue(sheet, CellName(i+1, 2), h)
@@ -285,13 +351,17 @@ func buildScheduleFASummarySheet(f *excelize.File, holds []EnrichedHolding, txs 
 			_ = f.SetCellValue(sheet, CellName(14, row), Round2(h.ClosingINR))
 			_ = f.SetCellValue(sheet, CellName(15, row), Round2(grossDivINR))
 			_ = f.SetCellValue(sheet, CellName(16, row), Round2(grossSaleINR))
+			_ = f.SetCellValue(sheet, CellName(17, row), h.CountryCode)
+			_ = f.SetCellValue(sheet, CellName(18, row), h.ZipCode)
+			_ = f.SetCellValue(sheet, CellName(19, row), h.OwnerStatus)
+			_ = f.SetCellValue(sheet, CellName(20, row), h.ForeignAccountNumber)
 
 			_ = f.SetCellStyle(sheet, CellName(7, row), CellName(8, row), s.Currency)
 			_ = f.SetCellStyle(sheet, CellName(10, row), CellName(11, row), s.Currency)
 			_ = f.SetCellStyle(sheet, CellName(13, row), CellName(16, row), s.Currency)
 			row++
 		}
-		ApplyColWidths(f, sheet, 1, []float64{15, 22, 34, 10, 20, 16, 16, 16, 14, 16, 16, 14, 16, 16, 22, 24})
+		ApplyColWidths(f, sheet, 1, []float64{15, 22, 34, 10, 20, 16, 16, 16, 14, 16, 16, 14, 16, 16, 22, 24, 14, 12, 14, 24})
 		return nil
 	}
 
@@ -390,7 +460,7 @@ func buildScheduleFASummarySheet(f *excelize.File, holds []EnrichedHolding, txs 
 	}
 
 	row++
-	_ = f.SetCellValue(sheet, CellName(1, row), "Note: Add a 'Holdings' tab with Peak Date/Value and Closing Date/Value to generate full Schedule FA Table A3 valuations.")
+	_ = f.SetCellValue(sheet, CellName(1, row), "Note: Add a 'Foreign Assets (FA)' tab with Peak Date/Value and Closing Date/Value to generate full Schedule FA Table A3 valuations.")
 	_ = f.SetCellStyle(sheet, CellName(1, row), CellName(1, row), s.NoteText)
 	ApplyColWidths(f, sheet, 1, []float64{15, 10, 24, 22, 16, 22, 14, 22, 22})
 	return nil
@@ -403,19 +473,20 @@ func (s *foreignHoldingsSection) WriteTemplate(f *excelize.File, cfg config.Conf
 	}
 	c := cfg.HoldingsCols
 	headers := []string{
-		c.Symbol, c.EntityName, c.EntityAddress, c.Country, c.NatureOfInterest,
+		c.Symbol, c.EntityName, c.EntityAddress, c.ZipCode, c.Country, c.CountryCode,
+		c.NatureOfInterest, c.OwnerStatus, c.ForeignAccountNumber,
 		c.AcquisitionDate, c.InitialValueUSD, c.PeakDate, c.PeakValueUSD,
-		c.ClosingDate, c.ClosingValueUSD, c.GrossDividendsUSD, c.GrossSaleProceedsUSD,
+		c.ClosingDate, c.ClosingValueUSD, c.GrossInterestUSD, c.GrossDividendsUSD, c.GrossSaleProceedsUSD, c.Notes,
 	}
 	if err := WriteHeaderRow(f, sheet, headers, st.Header); err != nil {
 		return err
 	}
 
 	rows := [][]any{
-		{"AAPL", "Apple Inc.", "One Apple Park Way, Cupertino, CA 95014", "United States", "Direct (Equity Shares)",
-			MustDate("2024-05-15"), 1897.20, MustDate("2024-12-31"), 1502.52, MustDate("2024-12-31"), 1502.52, "", ""},
-		{"MSFT", "Microsoft Corporation", "One Microsoft Way, Redmond, WA 98052", "United States", "Direct (Equity Shares)",
-			MustDate("2024-06-15"), 2212.85, MustDate("2024-07-31"), 2091.75, MustDate("2024-12-31"), 2107.50, "", ""},
+		{"AAPL", "Apple Inc.", "One Apple Park Way, Cupertino, CA", "95014", "United States", "2", "Direct (Equity Shares)", "OWNER", "",
+			MustDate("2024-05-15"), 1897.20, MustDate("2024-12-31"), 1502.52, MustDate("2024-12-31"), 1502.52, "", "", "", ""},
+		{"MSFT", "Microsoft Corporation", "One Microsoft Way, Redmond, WA", "98052", "United States", "2", "Direct (Equity Shares)", "OWNER", "",
+			MustDate("2024-06-15"), 2212.85, MustDate("2024-07-31"), 2091.75, MustDate("2024-12-31"), 2107.50, "", "", "", ""},
 	}
 
 	for i, row := range rows {
@@ -426,14 +497,14 @@ func (s *foreignHoldingsSection) WriteTemplate(f *excelize.File, cfg config.Conf
 				return err
 			}
 			switch j {
-			case 5, 7, 9:
+			case 9, 11, 13:
 				_ = f.SetCellStyle(sheet, cell, cell, st.Date)
-			case 6, 8, 10, 11, 12:
+			case 10, 12, 14, 15, 16, 17:
 				_ = f.SetCellStyle(sheet, cell, cell, st.Currency)
 			}
 		}
 	}
 
-	ApplyColWidths(f, sheet, 1, []float64{10, 24, 36, 16, 22, 18, 18, 14, 16, 14, 18, 22, 24})
+	ApplyColWidths(f, sheet, 1, []float64{10, 24, 34, 12, 16, 14, 24, 14, 24, 18, 18, 14, 16, 14, 18, 22, 22, 24, 38})
 	return FreezeHeader(f, sheet)
 }

@@ -69,29 +69,39 @@ type EnrichedTx struct {
 	NetINR     float64
 }
 
-// EnrichedDividend holds a processed foreign dividend shared across sections (e.g. Schedule FA).
+// EnrichedDividend holds a processed foreign source income / dividend entry shared across sections (e.g. Schedule FA / FSI).
 type EnrichedDividend struct {
-	Date           time.Time
-	FY             string
-	BucketOrder    int
-	BucketLabel    string
-	Country        string
-	Symbol         string
-	EntityName     string
-	GrossUSD       float64
-	TaxWithheldUSD float64
-	GrossINR       float64
-	TaxWithheldINR float64
-	NetINR         float64
+	Date               time.Time
+	FY                 string
+	BucketOrder        int
+	BucketLabel        string
+	Country            string
+	CountryCode        string
+	TaxpayerID         string
+	IncomeHead         string
+	ArticleDTAA        string
+	ReliefSection      string
+	Symbol             string
+	EntityName         string
+	GrossUSD           float64
+	TaxWithheldUSD     float64
+	GrossINR           float64
+	TaxWithheldINR     float64
+	NetINR             float64
+	TaxPayableIndiaINR float64
 }
 
-// EnrichedHolding holds a processed foreign holding position.
+// EnrichedHolding holds a processed foreign asset (Schedule FA) position.
 type EnrichedHolding struct {
 	Symbol               string
 	EntityName           string
 	EntityAddress        string
+	ZipCode              string
 	Country              string
+	CountryCode          string
 	NatureOfInterest     string
+	OwnerStatus          string
+	ForeignAccountNumber string
 	AcqDate              time.Time
 	HasAcqDate           bool
 	InitialUSD           float64
@@ -104,33 +114,126 @@ type EnrichedHolding struct {
 	HasClosingDate       bool
 	ClosingUSD           float64
 	ClosingINR           float64
+	GrossInterestUSD     float64
+	HasGrossInterest     bool
 	GrossDividendsUSD    float64
 	HasGrossDividends    bool
 	GrossSaleProceedsUSD float64
 	HasGrossSales        bool
 	DivRate              float64
 	SaleRate             float64
+	Notes                string
 }
 
 // EnrichedSalary holds a processed INR salary record for JSON export.
 type EnrichedSalary struct {
-	Source           string
-	EmployerName     string
-	EmployerTAN      string
-	FinancialYear    string
-	Gross17_1        float64
-	Perquisites17_2  float64
-	Profits17_3      float64
-	TotalGross       float64
-	ExemptionsSec10  float64
-	NetSalary        float64
-	StdDed16ia       float64
-	EntAllow16ii     float64
-	ProfTax16iii     float64
-	TotalSec16       float64
-	ChargeableSalary float64
-	ChapterVIA       float64
-	TDSDeducted      float64
+	Source             string
+	EmployerName       string
+	EmployerTAN        string
+	NatureOfEmployment string
+	EmployerAddress    string
+	EmployerCity       string
+	EmployerStateCode  string
+	EmployerPinCode    string
+	FinancialYear      string
+	Gross17_1          float64
+	Perquisites17_2    float64
+	Profits17_3        float64
+	TotalGross         float64
+	ExemptionsSec10    float64
+	NetSalary          float64
+	StdDed16ia         float64
+	EntAllow16ii       float64
+	ProfTax16iii       float64
+	TotalSec16         float64
+	ChargeableSalary   float64
+	ChapterVIA         float64
+	TDSDeducted        float64
+}
+
+// EnrichedHouseProperty holds a processed INR House Property entry for Schedule HP.
+type EnrichedHouseProperty struct {
+	PropertyType       string
+	PropertyOwner      string
+	Address            string
+	City               string
+	StateCode          string
+	CountryCode        string
+	PinCode            string
+	CoOwned            string
+	OwnerSharePct      float64
+	CoOwnerName        string
+	CoOwnerPAN         string
+	CoOwnerSharePct    float64
+	TenantName         string
+	TenantPAN          string
+	GrossRentINR       float64
+	UnrealizedRentINR  float64
+	MunicipalTaxINR    float64
+	TotalUnrealTaxINR  float64
+	BalanceALVINR      float64
+	AnnualPropOwnedINR float64
+	StdDed30PctINR     float64
+	LoanTakenFrom      string
+	LenderName         string
+	LoanAccountNo      string
+	LoanDate           time.Time
+	HasLoanDate        bool
+	TotalLoanINR       float64
+	OutstandingLoanINR float64
+	Interest24bINR     float64
+	TotalDeductionsINR float64
+	ArrearsRentINR     float64
+	IncomeOfHPINR      float64
+	Notes              string
+}
+
+// EnrichedDeductionVIA holds a processed INR Chapter VI-A deduction entry for Schedule VI-A / 80D.
+type EnrichedDeductionVIA struct {
+	Section        string
+	SubCategory    string
+	Description    string
+	Identifier     string
+	ClaimedINR     float64
+	EligibleCapINR float64
+	EligibleINR    float64
+	Notes          string
+}
+
+// EnrichedExemptIncome holds a processed INR Schedule EI (Exempt Income) entry.
+type EnrichedExemptIncome struct {
+	Category       string
+	Description    string
+	GrossAmountINR float64
+	ExpenditureINR float64
+	NetAmountINR   float64
+	CountryCode    string
+	ArticleDTAA    string
+	Notes          string
+}
+
+// EnrichedCarryForwardLoss holds a processed INR Schedule CFL entry for a prior Assessment Year.
+type EnrichedCarryForwardLoss struct {
+	AssessmentYear    string
+	DateOfFiling      time.Time
+	HasFilingDate     bool
+	HousePropertyLoss float64
+	STCGLoss          float64
+	LTCGLoss          float64
+	RaceHorseLoss     float64
+	Notes             string
+}
+
+// EnrichedTaxPayment holds a processed INR Schedule IT (Advance Tax / Self-Assessment Tax) challan.
+type EnrichedTaxPayment struct {
+	PaymentType   string
+	BSRCode       string
+	DateOfDeposit time.Time
+	HasDate       bool
+	ChallanSerial string
+	AmountINR     float64
+	BankName      string
+	Notes         string
 }
 
 // EnrichedOtherSource holds a processed INR income-from-other-sources entry for JSON export.
@@ -166,6 +269,73 @@ type EnrichedIndianCG struct {
 	TaxCategory      string
 	BudgetPeriod     string
 	HoldingDays      int
+}
+
+// EnrichedOtherAssetCG holds a processed INR Section 112 (property/gold/other assets) capital gain entry.
+type EnrichedOtherAssetCG struct {
+	AssetType             string
+	AssetDescription      string
+	IsImmovableProperty   bool
+	AcqDate               time.Time
+	HasAcqDate            bool
+	SaleDate              time.Time
+	HasSaleDate           bool
+	SaleConsiderationINR  float64
+	StampDutyValueINR     float64
+	EffectiveFVCINR       float64
+	CostOfAcquisitionINR  float64
+	CostOfImprovementINR  float64
+	TransferExpensesINR   float64
+	IndexedCostINR        float64
+	ExemptionSection      string
+	ExemptionClaimedINR   float64
+	GainWithoutIndexINR   float64
+	GainWithIndexINR      float64
+	HasIndexedGain        bool
+	TaxableGainINR        float64
+	TaxCategory           string
+	BudgetPeriod          string
+	RecommendedTaxOption  string
+	HoldingDays           int
+	BuyerName             string
+	BuyerPAN              string
+	PropertyAddress       string
+	Notes                 string
+}
+
+// EnrichedVDA holds a processed INR Virtual Digital Asset (Schedule VDA / Sec 115BBH) transfer entry.
+type EnrichedVDA struct {
+	AssetName            string
+	AssetDescription     string
+	ExchangeOrWallet     string
+	Quantity             float64
+	AcqDate              time.Time
+	HasAcqDate           bool
+	TransferDate         time.Time
+	HasTransferDate      bool
+	HeadOfIncome         string
+	CostOfAcquisitionINR float64
+	SaleConsiderationINR float64
+	RawGainINR           float64
+	TaxableIncomeINR     float64
+	DisallowedLossINR    float64
+	TaxAt30PctINR        float64
+	TDSDeducted194SINR   float64
+	HoldingDays          int
+	Notes                string
+}
+
+// EnrichedAssetLiability holds a processed Schedule AL (Assets & Liabilities) entry for JSON export.
+type EnrichedAssetLiability struct {
+	Category        string
+	AssetType       string
+	Description     string
+	Address         string
+	City            string
+	StateCode       string
+	PinCode         string
+	CostOrAmountINR float64
+	Notes           string
 }
 
 // EnrichedPresumptive holds a processed ITR-4 Presumptive Business entry (Sec 44AD/44ADA/44AE).
@@ -210,8 +380,16 @@ type Context struct {
 	Dividends             []EnrichedDividend
 	Holdings              []EnrichedHolding
 	Salaries              []EnrichedSalary
+	HouseProperties       []EnrichedHouseProperty
 	OtherSources          []EnrichedOtherSource
 	IndianCGs             []EnrichedIndianCG
+	OtherAssetCGs         []EnrichedOtherAssetCG
+	VDAs                  []EnrichedVDA
+	DeductionsVIA         []EnrichedDeductionVIA
+	ExemptIncomes         []EnrichedExemptIncome
+	AssetsLiabilities     []EnrichedAssetLiability
+	CarryForwardLosses    []EnrichedCarryForwardLoss
+	TaxPayments           []EnrichedTaxPayment
 	PresumptiveBusinesses []EnrichedPresumptive
 	Businesses            []EnrichedBusiness
 	Fallbacks             []FallbackRecord
@@ -609,6 +787,61 @@ func FindSheetName(f *excelize.File, target string) string {
 		}
 	}
 	return ""
+}
+
+// FindDividendsSheet locates the Foreign source of Income (FSI) sheet, falling back to the legacy
+// "Dividends" sheet name when the default sheet name is configured.
+func FindDividendsSheet(f *excelize.File, cfg config.Config) string {
+	if s := FindSheetName(f, cfg.DividendsSheet); s != "" {
+		return s
+	}
+	if config.NormalizeHeader(cfg.DividendsSheet) == config.NormalizeHeader(config.DefaultConfig().DividendsSheet) {
+		return FindSheetName(f, "Dividends")
+	}
+	return ""
+}
+
+// FindHoldingsSheet locates the Foreign Assets (FA) sheet, falling back to the legacy
+// "Holdings" sheet name when the default sheet name is configured.
+func FindHoldingsSheet(f *excelize.File, cfg config.Config) string {
+	if s := FindSheetName(f, cfg.HoldingsSheet); s != "" {
+		return s
+	}
+	if config.NormalizeHeader(cfg.HoldingsSheet) == config.NormalizeHeader(config.DefaultConfig().HoldingsSheet) {
+		return FindSheetName(f, "Holdings")
+	}
+	return ""
+}
+
+// FindSectionSheet locates a section's input sheet in f, honoring legacy sheet name aliases for FA and FSI.
+func FindSectionSheet(f *excelize.File, sec Section, cfg config.Config) string {
+	switch strings.ToLower(sec.ID()) {
+	case "foreign-dividends":
+		return FindDividendsSheet(f, cfg)
+	case "foreign-holdings":
+		return FindHoldingsSheet(f, cfg)
+	default:
+		return FindSheetName(f, sec.InputSheet(cfg))
+	}
+}
+
+// SheetHasDataRows reports whether sheetName exists in f and contains at least one non-empty,
+// non-"Total" data row below row 1.
+func SheetHasDataRows(f *excelize.File, sheetName string) bool {
+	actual := FindSheetName(f, sheetName)
+	if actual == "" {
+		return false
+	}
+	rows, err := f.GetRows(actual)
+	if err != nil || len(rows) <= 1 {
+		return false
+	}
+	for i := 1; i < len(rows); i++ {
+		if !IsEmptyRow(rows[i]) && !strings.EqualFold(strings.TrimSpace(GetCell(rows[i], 0)), "Total") {
+			return true
+		}
+	}
+	return false
 }
 
 // BuildHeaderIndex maps normalized header strings to column indices.

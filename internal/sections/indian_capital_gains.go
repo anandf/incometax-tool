@@ -18,7 +18,7 @@ func init() {
 }
 
 func (s *indianCapitalGainsSection) ID() string       { return "indian-capital-gains" }
-func (s *indianCapitalGainsSection) Name() string     { return "Indian Capital Gains (Equity & MF)" }
+func (s *indianCapitalGainsSection) Name() string     { return "Indian Capital Gains (Equity & MF - 111A/112A)" }
 func (s *indianCapitalGainsSection) Order() int       { return 60 }
 func (s *indianCapitalGainsSection) RequiresFX() bool { return false }
 func (s *indianCapitalGainsSection) InputSheet(cfg config.Config) string {
@@ -26,7 +26,7 @@ func (s *indianCapitalGainsSection) InputSheet(cfg config.Config) string {
 }
 
 func (s *indianCapitalGainsSection) HasData(ctx *Context) bool {
-	return FindSheetName(ctx.File, ctx.Config.IndianCGSheet) != ""
+	return SheetHasDataRows(ctx.File, ctx.Config.IndianCGSheet)
 }
 
 // CGClassification holds computed Indian capital-gain values and tax bucket.

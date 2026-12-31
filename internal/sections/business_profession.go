@@ -23,7 +23,7 @@ func (s *businessProfessionSection) InputSheet(cfg config.Config) string {
 }
 
 func (s *businessProfessionSection) HasData(ctx *Context) bool {
-	return FindSheetName(ctx.File, ctx.Config.BusinessSheet) != ""
+	return SheetHasDataRows(ctx.File, ctx.Config.BusinessSheet)
 }
 
 func (s *businessProfessionSection) Process(ctx *Context) (int, []SummaryItem, error) {

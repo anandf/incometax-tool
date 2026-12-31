@@ -54,6 +54,8 @@ func main() {
 		err = runImport(args)
 	case "convert":
 		err = runConvert(args)
+	case "export":
+		err = runExport(args)
 	case "verify":
 		err = runVerify(args)
 	case "brokers":
@@ -98,7 +100,8 @@ Commands:
   wizard        Interactive questionnaire to determine ITR-1..ITR-4 (optionally generate a tailored template)
   detect-form   Infer the appropriate ITR form (ITR-1..ITR-4) from JSON, Form 26AS, CSV, or Excel files
   import        Import ITR Pre-fill/AIS JSON, TRACES 26AS text, Form 16/12BA/12B/26AS PDF, Indian Equity/MF XLSX, or Foreign broker CSV/XLSX
-  convert       Compute all active sections (Excel + optional ITR-1..ITR-4 JSON export)
+  convert       Convert USD->INR via SBI TT rates and compute all Excel sections, summaries, and ITR Overview
+  export        Export an ITR-1..ITR-4 JSON for portal upload from a converted (or INR-only) Excel workbook (offline, no FX lookup)
   verify        Offline verification of an ITR-1..ITR-4 JSON (AY rules, workbook reconciliation, optional CBDT schema)
   brokers       List supported foreign broker export adapters
   sections        List registered ITR workbook sections and currency mode
@@ -196,14 +199,16 @@ func runBrokers() error {
 func runSections() error {
 	cfg := config.DefaultConfig()
 	list := sections.All()
-	fmt.Printf("%-24s %-6s %-22s %-18s %s\n", "SECTION ID", "ORDER", "SHEET", "CURRENCY", "NAME")
-	fmt.Printf("%-24s %-6s %-22s %-18s %s\n", "----------", "-----", "-----", "--------", "----")
+	fmt.Printf("%-24s %-6s %-32s %-18s %s\n", "SECTION ID", "ORDER", "SHEET", "CURRENCY", "NAME")
+	fmt.Printf("%-24s %-6s %-32s %-18s %s\n", "----------", "-----", "-----", "--------", "----")
 	for _, s := range list {
 		curr := "INR"
 		if s.RequiresFX() {
 			curr = "USD->INR (SBI TT)"
+		} else if s.ID() == "foreign-transactions" {
+			curr = "USD (no FX)"
 		}
-		fmt.Printf("%-24s %-6d %-22s %-18s %s\n", s.ID(), s.Order(), s.InputSheet(cfg), curr, s.Name())
+		fmt.Printf("%-24s %-6d %-32s %-18s %s\n", s.ID(), s.Order(), s.InputSheet(cfg), curr, s.Name())
 	}
 	return nil
 }
@@ -283,8 +288,16 @@ func runImport(args []string) error {
 		merged.Dividends = append(merged.Dividends, part.Dividends...)
 		merged.Holdings = append(merged.Holdings, part.Holdings...)
 		merged.Salaries = append(merged.Salaries, part.Salaries...)
+		merged.HouseProperties = append(merged.HouseProperties, part.HouseProperties...)
 		merged.OtherSources = append(merged.OtherSources, part.OtherSources...)
 		merged.IndianCapitalGains = append(merged.IndianCapitalGains, part.IndianCapitalGains...)
+		merged.OtherAssetCapitalGains = append(merged.OtherAssetCapitalGains, part.OtherAssetCapitalGains...)
+		merged.VDATransactions = append(merged.VDATransactions, part.VDATransactions...)
+		merged.DeductionsVIA = append(merged.DeductionsVIA, part.DeductionsVIA...)
+		merged.ExemptIncomes = append(merged.ExemptIncomes, part.ExemptIncomes...)
+		merged.AssetsLiabilities = append(merged.AssetsLiabilities, part.AssetsLiabilities...)
+		merged.CarryForwardLosses = append(merged.CarryForwardLosses, part.CarryForwardLosses...)
+		merged.TaxPayments = append(merged.TaxPayments, part.TaxPayments...)
 		merged.SkippedRows += part.SkippedRows
 		merged.Warnings = append(merged.Warnings, part.Warnings...)
 	}
@@ -304,10 +317,11 @@ func runImport(args []string) error {
 	}
 	fmt.Printf("%s %s\n", action, *outPath)
 	fmt.Printf("  Sources:             %s\n", merged.Broker)
-	fmt.Printf("  Foreign (USD):       Transactions: %d | Dividends: %d | Holdings: %d\n",
+	fmt.Printf("  Foreign (USD):       Transactions: %d | Foreign source of Income (FSI): %d | Foreign Assets (FA): %d\n",
 		len(merged.Transactions), len(merged.Dividends), len(merged.Holdings))
-	fmt.Printf("  Indian (INR):        Salary: %d | Other Sources: %d | Capital Gains: %d\n",
-		len(merged.Salaries), len(merged.OtherSources), len(merged.IndianCapitalGains))
+	fmt.Printf("  Indian (INR):        Salary: %d | House Property: %d | Other Sources: %d | Capital Gains: %d | VI-A: %d | Assets (AL): %d | Tax Payments: %d\n",
+		len(merged.Salaries), len(merged.HouseProperties), len(merged.OtherSources), len(merged.IndianCapitalGains),
+		len(merged.DeductionsVIA), len(merged.AssetsLiabilities), len(merged.TaxPayments))
 	fmt.Printf("  Skipped rows:        %d\n", merged.SkippedRows)
 	for _, w := range merged.Warnings {
 		fmt.Fprintf(os.Stderr, "  warning: %s\n", w)
@@ -320,7 +334,7 @@ func runConvert(args []string) error {
 	var inputs multiFlag
 	fs.Var(&inputs, "i", "Input Excel workbook or foreign broker CSV/XLSX file(s) — repeatable or comma-separated (required)")
 	outPath := fs.String("o", "", "Output Excel workbook path (default: <input>_inr.xlsx)")
-	rule115 := fs.Bool("rule115", false, "Use ITR Rule 115 (last day of preceding month) for Foreign Transactions, Foreign Dividends, and generic sheet")
+	rule115 := fs.Bool("rule115", false, "Use ITR Rule 115 (last day of preceding month) for Foreign source of Income (FSI) and generic sheet")
 	ratesFile := fs.String("rates-file", "", "Path to local SBI USD rates CSV file (offline mode)")
 	ratesURL := fs.String("rates-url", "", "Override URL for downloading SBI USD rates CSV")
 	cacheDir := fs.String("cache-dir", "", "Override directory for cached SBI rates CSV")
@@ -333,9 +347,6 @@ func runConvert(args []string) error {
 	usdColsRaw := fs.String("usd-cols", "", "Comma-separated USD column headers for generic mode (auto-detected if omitted)")
 	calYear := fs.Int("cy", 0, "Filter Schedule FA Summary dividends/sale proceeds to this calendar year (0 = all years)")
 	valuesOnly := fs.Bool("values-only", false, "Write static rounded values instead of Excel formulas")
-	outJSON := fs.String("out-json", "", "Also export an ITR-1..ITR-4 JSON file to this path")
-	baseJSON := fs.String("base-json", "", "Base portal Pre-filled JSON to patch when exporting --out-json")
-	ayRaw := fs.String("ay", "", "Assessment Year (e.g. AY2026-2027); defaults to current AY")
 	formRaw := fs.String("form", "auto", "ITR form: auto, ITR-1, ITR-2, ITR-3, ITR-4")
 	interactive := fs.Bool("interactive", false, "Run interactive questionnaire to select the ITR form")
 
@@ -406,11 +417,6 @@ func runConvert(args []string) error {
 		}
 	}
 
-	ay, err := itrjson.ParseAY(*ayRaw, time.Now())
-	if err != nil {
-		return err
-	}
-
 	var chosenForm itrform.Form
 	if *interactive {
 		_, rec, err := itrform.RunWizard(os.Stdin, os.Stdout)
@@ -426,22 +432,19 @@ func runConvert(args []string) error {
 	}
 
 	report, err := processor.Process(processor.Options{
-		InputPaths:     inputs,
-		OutputPath:     resolvedOut,
-		Store:          store,
-		Mode:           mode,
-		Config:         cfg,
-		Broker:         *brokerName,
-		SectionFilter:  sectionFilter,
-		GenericSheet:   *genericSheet,
-		DateCol:        *dateCol,
-		USDCols:        usdCols,
-		CalendarYear:   *calYear,
-		ValuesOnly:     *valuesOnly,
-		OutputJSONPath: *outJSON,
-		BaseJSONPath:   *baseJSON,
-		AssessmentYear: ay,
-		ITRForm:        chosenForm,
+		InputPaths:    inputs,
+		OutputPath:    resolvedOut,
+		Store:         store,
+		Mode:          mode,
+		Config:        cfg,
+		Broker:        *brokerName,
+		SectionFilter: sectionFilter,
+		GenericSheet:  *genericSheet,
+		DateCol:       *dateCol,
+		USDCols:       usdCols,
+		CalendarYear:  *calYear,
+		ValuesOnly:    *valuesOnly,
+		ITRForm:       chosenForm,
 	})
 	if err != nil {
 		return err
@@ -465,10 +468,11 @@ func runConvert(args []string) error {
 	if report.GenericRowsCount > 0 {
 		fmt.Printf("  Generic rows:        %d\n", report.GenericRowsCount)
 	} else {
-		fmt.Printf("  Foreign (USD->INR):  Transactions: %d | Dividends: %d | Holdings: %d\n",
-			report.TransactionsCount, report.DividendsCount, report.HoldingsCount)
-		fmt.Printf("  Indian (INR):        Salary: %d | Other Sources: %d | Capital Gains: %d\n",
-			report.SalaryCount, report.OtherSourcesCount, report.IndianCGCount)
+		fmt.Printf("  Foreign (USD->INR):  Foreign source of Income (FSI): %d | Foreign Assets (FA): %d | Transactions (no FX): %d\n",
+			report.DividendsCount, report.HoldingsCount, report.TransactionsCount)
+		fmt.Printf("  Indian (INR):        Salary: %d | HP: %d | Other Sources: %d | CG 111A/112A: %d | CG 112: %d | VDA: %d | VI-A: %d | EI: %d | AL: %d | CFL: %d | IT: %d\n",
+			report.SalaryCount, report.HousePropertyCount, report.OtherSourcesCount, report.IndianCGCount, report.OtherAssetCGCount,
+			report.VDACount, report.DeductionsVIACount, report.ExemptIncomeCount, report.AssetsALCount, report.CFLCount, report.TaxPaymentsCount)
 		if report.PresumptiveCount > 0 || report.BusinessCount > 0 {
 			fmt.Printf("  Business (INR):      Presumptive (44AD/ADA): %d | Regular Books: %d\n",
 				report.PresumptiveCount, report.BusinessCount)
@@ -477,8 +481,92 @@ func runConvert(args []string) error {
 	if store != nil {
 		fmt.Printf("  Fallbacks:           %d weekend/holiday adjustment(s) (see 'Rate Metadata' tab)\n", report.FallbacksCount)
 	}
-	if report.OutputJSONPath != "" {
-		fmt.Printf("  ITR JSON:            %s (%s, %s)\n", report.OutputJSONPath, report.ITRForm, report.AssessmentYear)
+	for _, w := range report.Warnings {
+		fmt.Fprintf(os.Stderr, "  warning: %s\n", w)
+	}
+	return nil
+}
+
+func runExport(args []string) error {
+	fs := flag.NewFlagSet("export", flag.ExitOnError)
+	inPath := fs.String("i", "", "Input Excel workbook (.xlsx) — must be converted via 'convert' if foreign USD sheets are present (required)")
+	outJSON := fs.String("o", "", "Output ITR-1..ITR-4 JSON path (default: <input>.json)")
+	baseJSON := fs.String("base-json", "", "Base portal Pre-filled JSON to patch")
+	ayRaw := fs.String("ay", "", "Assessment Year (e.g. AY2026-2027); defaults to current AY")
+	formRaw := fs.String("form", "auto", "ITR form: auto, ITR-1, ITR-2, ITR-3, ITR-4")
+	interactive := fs.Bool("interactive", false, "Run interactive questionnaire to select the ITR form")
+	calYear := fs.Int("cy", 0, "Filter Schedule FA dividends/sale proceeds to this calendar year (0 = all years)")
+	sectionsRaw := fs.String("sections", "", "Comma-separated section IDs to include (default: all active sections)")
+	cfgPath := fs.String("config", "", "Path to JSON config file mapping custom sheet names and column headers")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	if strings.TrimSpace(*inPath) == "" {
+		fs.Usage()
+		return fmt.Errorf("-i <computed.xlsx> is required")
+	}
+
+	resolvedOut := strings.TrimSpace(*outJSON)
+	if resolvedOut == "" {
+		ext := filepath.Ext(*inPath)
+		resolvedOut = strings.TrimSuffix(*inPath, ext) + ".json"
+	}
+
+	cfg, err := config.LoadConfig(*cfgPath)
+	if err != nil {
+		return err
+	}
+
+	var sectionFilter []string
+	if strings.TrimSpace(*sectionsRaw) != "" {
+		for _, p := range strings.Split(*sectionsRaw, ",") {
+			if t := strings.TrimSpace(p); t != "" {
+				sectionFilter = append(sectionFilter, t)
+			}
+		}
+	}
+
+	ay, err := itrjson.ParseAY(*ayRaw, time.Now())
+	if err != nil {
+		return err
+	}
+
+	var chosenForm itrform.Form
+	if *interactive {
+		_, rec, err := itrform.RunWizard(os.Stdin, os.Stdout)
+		if err != nil {
+			return err
+		}
+		chosenForm = rec.Form
+	} else {
+		chosenForm, err = itrform.ParseForm(*formRaw)
+		if err != nil {
+			return err
+		}
+	}
+
+	report, err := processor.ExportJSON(processor.ExportOptions{
+		InputPath:      *inPath,
+		OutputJSONPath: resolvedOut,
+		BaseJSONPath:   *baseJSON,
+		Config:         cfg,
+		SectionFilter:  sectionFilter,
+		CalendarYear:   *calYear,
+		AssessmentYear: ay,
+		ITRForm:        chosenForm,
+	})
+	if err != nil {
+		return err
+	}
+
+	fmt.Printf("Exported %s -> %s (%s, %s)\n", report.InputPath, report.OutputJSONPath, report.ITRForm, report.AssessmentYear)
+	fmt.Printf("  Foreign (INR):       Transactions: %d | Foreign source of Income (FSI): %d | Foreign Assets (FA): %d\n",
+		report.TransactionsCount, report.DividendsCount, report.HoldingsCount)
+	fmt.Printf("  Indian (INR):        Salary: %d | HP: %d | Other Sources: %d | CG 111A/112A: %d | CG 112: %d | VDA: %d | VI-A: %d | EI: %d | AL: %d | CFL: %d | IT: %d\n",
+		report.SalaryCount, report.HousePropertyCount, report.OtherSourcesCount, report.IndianCGCount, report.OtherAssetCGCount, report.VDACount, report.DeductionsVIACount, report.ExemptIncomeCount, report.AssetsALCount, report.CFLCount, report.TaxPaymentsCount)
+	if report.PresumptiveCount > 0 || report.BusinessCount > 0 {
+		fmt.Printf("  Business (INR):      Presumptive (44AD/ADA): %d | Regular Books: %d\n",
+			report.PresumptiveCount, report.BusinessCount)
 	}
 	for _, w := range report.Warnings {
 		fmt.Fprintf(os.Stderr, "  warning: %s\n", w)

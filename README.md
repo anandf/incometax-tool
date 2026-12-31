@@ -6,7 +6,7 @@ A unified Go CLI tool to automate Indian Income Tax Return (**ITR-1 through ITR-
 - **Foreign Assets & Dividends (`USD → INR`)** — Converted automatically using historical **State Bank of India (SBI) TT Buying rates** (exact transaction date or ITR Rule 115). Supports **Morgan Stanley** and **Fidelity** CSV/XLSX exports, plus easy manual entry for quarterly dividend PDFs (with automatic **25% tax withheld / 75% net** calculation).
 - **Income from Salary (`INR`, no FX)** — Imports from **ITR Pre-filled JSON**, **AIS JSON**, and **Form 16 / Form 12BA / Form 12B PDFs**.
 - **Income from Other Sources (`INR`, no FX)** — Imports from **AIS / TIS JSON** (including Savings Bank interest with zero TDS), **TRACES Form 26AS `Export as Text` (`^`-delimited)**, **ITR Pre-filled JSON**, and **Form 26AS PDF**.
-- **Indian Capital Gains (`INR`, no FX)** — Imports from **Indian Equity & Mutual Fund `.xlsx`** reports (Zerodha Console Tax P&L, Groww, Kuvera, CAMS, KFintech, MFCentral), with **Budget 2024** pre/post `23-Jul-2024` split and **Sec 112A `31-Jan-2018` grandfathering**.
+- **Indian Capital Gains (`INR`, no FX)** — Separate sections for **Equity & Mutual Funds (Sec 111A / 112A)** (importing Zerodha Console Tax P&L, Groww, Kuvera, CAMS, KFintech, MFCentral `.xlsx` with Budget 2024 pre/post `23-Jul-2024` split & Sec `112A` `31-Jan-2018` grandfathering), **Property & Other Assets (Sec 112)** (real estate, land/building, gold, unlisted shares with acquisition/sale dates, Sec `50C` stamp duty safe harbour, CBDT CII indexation, Sec `54`/`54EC`/`54F` exemptions, and buyer details), and **Virtual Digital Assets (VDA — Sec 115BBH)** (Bitcoin/crypto/NFTs with acquisition/transfer dates, flat 30% tax, Sec `115BBH(2)(b)` no-loss-setoff, and `194S` TDS).
 - **Business & Profession (`INR`, no FX)** — Presumptive business income (**Sec `44AD` / `44ADA` / `44AE`** for **`ITR-4`** with automatic `6%`/`8%`/`50%` statutory floors) and regular books / F&O P&L (**`ITR-3`**).
 - **ITR-1..ITR-4 JSON Export & Offline Verification** — Patches a portal Pre-filled JSON (or exports a standalone draft) and verifies AY rules, eligibility caps, arithmetic, Excel totals, and optional official CBDT JSON Schema completely offline.
 
@@ -30,17 +30,17 @@ go build -o incometax-tool ./cmd/incometax-tool
 | Form | Who It Applies To (AY 2025-26 / AY 2026-27) | Template Sheets Generated | FX Needed? | JSON Root Key |
 | --- | --- | --- | --- | --- |
 | **`ITR-1 (Sahaj)`** | ROR individuals with Salary/Other Sources, total income ≤ **₹50 lakh**, up to 1 house property, no foreign assets/income, no business income, and optional listed equity/MF LTCG u/s `112A` ≤ **₹1.25 lakh** (no losses) | `Salary`, `Other Sources`, `Indian Capital Gains` | No (INR-only) | `ITR.ITR1` |
-| **`ITR-2`** *(default)* | Individuals/HUFs with no business/profession income, including foreign assets/income (`Schedule FA`/`FSI`), STCG or LTCG > **₹1.25 lakh**, NRI/RNOR status, > 1 house property, total income > **₹50 lakh**, directors, or unlisted equity | `Transactions`, `Dividends`, `Holdings`, `Salary`, `Other Sources`, `Indian Capital Gains` | Only if Foreign tabs have data | `ITR.ITR2` |
-| **`ITR-3`** | Individuals/HUFs with regular business/profession books of account, F&O trading, partnership income, or business income combined with any `ITR-4` disqualifier (e.g., foreign assets, STCG, > ₹50L) | `Transactions`, `Dividends`, `Holdings`, `Salary`, `Other Sources`, `Indian Capital Gains`, `Business & Profession` | Only if Foreign tabs have data | `ITR.ITR3` |
+| **`ITR-2`** *(default)* | Individuals/HUFs with no business/profession income, including foreign assets/income (`Schedule FA`/`FSI`), STCG or LTCG > **₹1.25 lakh**, Sec `112` property/other assets, VDA (`115BBH`), NRI/RNOR status, > 1 house property, total income > **₹50 lakh**, directors, or unlisted equity | `Transactions`, `Foreign source of Income (FSI)`, `Foreign Assets (FA)`, `Salary`, `House Property`, `Other Sources`, `Indian Capital Gains`, `Property & Other CG (112)`, `VDA (Crypto & NFTs)`, `Chapter VI-A Deductions`, `Exempt Income (EI)`, `Assets & Liabilities (AL)`, `Carry Forward Losses (CFL)`, `Tax Payments (IT)` | Only if `Foreign Assets (FA)` or `Foreign source of Income (FSI)` have USD data | `ITR.ITR2` |
+| **`ITR-3`** | Individuals/HUFs with regular business/profession books of account, F&O trading, partnership income, or business income combined with any `ITR-4` disqualifier (e.g., foreign assets, STCG, Sec `112`, VDA, > ₹50L) | All `ITR-2` sheets + `Business & Profession` | Only if `Foreign Assets (FA)` or `Foreign source of Income (FSI)` have USD data | `ITR.ITR3` |
 | **`ITR-4 (Sugam)`** | ROR individuals/HUFs under presumptive business/profession (**Sec `44AD` / `44ADA` / `44AE`**), total income ≤ **₹50 lakh**, up to 1 house property, no foreign assets/income, and optional LTCG u/s `112A` ≤ **₹1.25 lakh** (no losses) | `Salary`, `Other Sources`, `Presumptive Business`, `Indian Capital Gains` | No (INR-only) | `ITR.ITR4` |
 
 Every generated template also includes an `Instructions` tab.
 
 ### 3 Ways to Select an ITR Form
 
-1. **Interactive questionnaire:** Run `incometax-tool wizard` (optionally `-o my_input.xlsx`), or pass `--interactive` to `template` or `convert`.
-2. **Automatic inference:** Run `incometax-tool detect-form -i <files>` to inspect Pre-filled JSON, AIS JSON, Form 26AS PDF/TRACES caret text, Form 16/12BA/12B, foreign broker CSVs, and Excel workbooks. Both `convert` and `verify` default to `--form auto`.
-3. **Explicit flag:** Pass `--form ITR-1`, `ITR-2`, `ITR-3`, or `ITR-4` (also accepts aliases such as `itr1`, `1`, `sahaj`, `itr4`, `4`, `sugam`) to `template`, `convert`, or `verify`. If an explicitly selected form conflicts with detected data, `convert` emits eligibility warnings.
+1. **Interactive questionnaire:** Run `incometax-tool wizard` (optionally `-o my_input.xlsx`), or pass `--interactive` to `template`, `convert`, or `export`.
+2. **Automatic inference:** Run `incometax-tool detect-form -i <files>` to inspect Pre-filled JSON, AIS JSON, Form 26AS PDF/TRACES caret text, Form 16/12BA/12B, foreign broker CSVs, and Excel workbooks. `convert`, `export`, and `verify` all default to `--form auto`.
+3. **Explicit flag:** Pass `--form ITR-1`, `ITR-2`, `ITR-3`, or `ITR-4` (also accepts aliases such as `itr1`, `1`, `sahaj`, `itr4`, `4`, `sugam`) to `template`, `convert`, `export`, or `verify`. If an explicitly selected form conflicts with detected data, `convert` and `export` emit eligibility warnings.
 
 ---
 
@@ -50,44 +50,53 @@ Every generated template also includes an `Instructions` tab.
 
 Prefer machine-readable portal downloads over PDFs whenever available:
 
-1. **ITR Pre-filled JSON:** `incometax.gov.in` → *e-File → Income Tax Returns → Download Pre-filled Data* (`.json`).
+1. **ITR Pre-filled JSON:** `incometax.gov.in` → *e-File → Income Tax Returns → Download Pre-filled Data* (`.json`). Both the raw portal Pre-fill JSON (`personalInfo` / `form24q` / `form26as` / `insights`) and post-utility `ITR` draft JSONs are supported natively for `import`, `detect-form`, and `export --base-json`.
 2. **AIS / TIS JSON:** `incometax.gov.in` → *Services → Annual Information Statement (AIS) → Download → JSON*.
 3. **TRACES Form 26AS Text:** On *View Tax Credit (Form 26AS)*, click **Export as Text** (extract the ZIP with DOB in `DDMMYYYY` format).
+
+> **Note (`import` vs `template`):** Start directly with `import` — it creates `my_itr.xlsx` with all default ITR-2 sheet tabs pre-populated as clean header-only sheets (populated wherever imported records exist, with **no dummy sample rows**). Do **not** run `template` and then `import --append` onto it, because `template` pre-fills sample rows (e.g., `Acme India Pvt. Ltd.`, `AAPL`). Use `template` only when you prefer to fill Excel manually from scratch, want a column reference, or want a quick dry-run.
 
 ```bash
 # 1. Generate a quick view of available brokers and ITR sections
 ./incometax-tool brokers
 ./incometax-tool sections
 
-# 2. Import structured Indian tax exports (auto-detected — no --type required)
+# 2. Import structured Indian tax exports (auto-detected — creates my_itr.xlsx cleanly)
 ./incometax-tool import -i prefill.json,ais.json,form26as.txt -o my_itr.xlsx
 
 # 3. Append Indian Equity / Mutual Fund XLSX reports (INR — no FX conversion)
 ./incometax-tool import -i zerodha_taxpnl.xlsx,mfcentral_cg.xlsx -o my_itr.xlsx --append
 
-# 4. Append Foreign Broker exports (USD -> INR via SBI TT Buying rates)
+# 4. Append Foreign Broker exports (USD -> INR via SBI TT Buying rates on convert)
 ./incometax-tool import -i morgan_stanley_activity.csv,fidelity_history.csv -o my_itr.xlsx --append
 
-# 5. (Optional) Open my_itr.xlsx in Excel to add manual Holdings (Schedule FA)
+# 5. (Optional) Open my_itr.xlsx in Excel to add manual Foreign Assets (FA) / Foreign source of Income (FSI) rows
 #    or Morgan Stanley quarterly dividends (only Date, Symbol, Gross Dividend USD needed!)
 
 # 5a. (Optional) Check which ITR form applies based on your input files
 ./incometax-tool detect-form -i prefill.json,ais.json,form26as.txt
 
-# 6. Compute all sheets, summaries, ITR Overview, AND patch Pre-filled ITR JSON
+# 6. Convert USD->INR using SBI TT Buying rates and compute all summaries & ITR Overview
 #    (defaults to --form auto; pass --form ITR-1..ITR-4 to override explicitly)
-./incometax-tool convert -i my_itr.xlsx -o my_itr_computed.xlsx \
+./incometax-tool convert -i my_itr.xlsx -o my_itr_computed.xlsx
+
+# 7. Export portal-ready ITR-1..ITR-4 JSON offline from the converted workbook
+#    (reuses converted SBI TT rates — never fetches FX rates; --base-json patches prefill.json)
+./incometax-tool export -i my_itr_computed.xlsx -o itr2_upload.json \
   --base-json prefill.json \
-  --out-json itr2_upload.json \
   --ay AY2026-2027
 
-# 7. Verify offline (omit --ay to default to current Assessment Year; --form defaults to auto)
+# 8. Verify offline (auto-discovers bundled schemas/<AY>/<ITRKey>_<AY>.json or ~/.cache/incometax-tool/schemas/)
 ./incometax-tool verify -i itr2_upload.json --ay AY2026-2027 \
-  --workbook my_itr_computed.xlsx \
-  --schema ITR-2_AY2026-27_Schema.json
+  --workbook my_itr_computed.xlsx
+
+# 9. (Optional, if claiming Foreign Tax Credit) Generate Form 44 (Rule 76) Excel tabs & JSON
+#    directly from your workbook's Dividends/Transactions tabs (or from broker/1042-S CSV/XLSX)
+./incometax-tool form44 --workbook my_itr.xlsx --tax-year 2025-26 \
+  --fetch-rates --indian-tax-rate 30
 ```
 
-> **Tip:** For **`ITR-1`**, **`ITR-4`**, or any workbook containing **only INR sections** (`Salary`, `Other Sources`, `Indian Capital Gains`, `Presumptive Business`, `Business & Profession`), `convert` skips fetching/loading SBI TT rates completely.
+> **Tip:** For **`ITR-1`**, **`ITR-4`**, or any workbook containing **only INR sections** (`Salary`, `Other Sources`, `Indian Capital Gains`, `Presumptive Business`, `Business & Profession`), `convert` skips fetching/loading SBI TT rates completely — and `export` can also run directly on an INR-only workbook without needing `convert` for FX.
 
 ### Workflow 2: Importing Employer PDFs (Form 16 / 12BA / 12B / 26AS)
 
@@ -98,7 +107,7 @@ Prefer machine-readable portal downloads over PDFs whenever available:
 
 ### Workflow 3: Manual Foreign Dividend Entry (e.g., Morgan Stanley Quarterly Statements)
 
-When a broker only gives quarterly PDF statements for dividends (~4 rows/year per stock), enter them directly in the `Dividends` tab of `my_itr.xlsx` (or `input_template.xlsx`). **Leave `Tax Withheld (USD)` and `Net Dividend (USD)` blank** — `incometax-tool` automatically calculates:
+When a broker only gives quarterly PDF statements for dividends (~4 rows/year per stock), enter them directly in the `Foreign source of Income (FSI)` tab of `my_itr.xlsx` (or `input_template.xlsx`). **Leave `Tax Withheld (USD)` and `Net Dividend (USD)` blank** — `incometax-tool` automatically calculates:
 
 - **`Tax Withheld (USD)`** = `25%` of `Gross Dividend (USD)` (`=ROUND(E2*0.25,2)`)
 - **`Net Dividend (USD)`** = `75%` of `Gross Dividend (USD)` (`=ROUND(E2-F2,2)`)
@@ -135,14 +144,14 @@ If `--date-col` or `--usd-cols` are omitted, the tool auto-detects the first hea
 
 # ITR-4 (Presumptive Business — 100% INR-native, no SBI TT rates loaded)
 ./incometax-tool template --form ITR-4 -o itr4_input.xlsx
-./incometax-tool convert -i itr4_input.xlsx -o itr4_out.xlsx \
-  --form ITR-4 --out-json itr4.json --ay AY2026-2027
+./incometax-tool convert -i itr4_input.xlsx -o itr4_out.xlsx --form ITR-4
+./incometax-tool export -i itr4_out.xlsx -o itr4.json --form ITR-4 --ay AY2026-2027
 ./incometax-tool verify -i itr4.json --workbook itr4_out.xlsx --ay AY2026-2027
 
 # ITR-3 (Regular Business Books / F&O + optional Foreign Assets)
 ./incometax-tool template --form ITR-3 -o itr3_input.xlsx
-./incometax-tool convert -i itr3_input.xlsx -o itr3_out.xlsx \
-  --form ITR-3 --out-json itr3.json --ay AY2026-2027
+./incometax-tool convert -i itr3_input.xlsx -o itr3_out.xlsx --form ITR-3
+./incometax-tool export -i itr3_out.xlsx -o itr3.json --form ITR-3 --ay AY2026-2027
 ./incometax-tool verify -i itr3.json --form ITR-3 --workbook itr3_out.xlsx --ay AY2026-2027
 ```
 
@@ -151,7 +160,9 @@ If `--date-col` or `--usd-cols` are omitted, the tool auto-detects the first hea
 ## Command Reference
 
 ### `template`
-Generate a starter `.xlsx` workbook tailored to an ITR form (`ITR-1` through `ITR-4`). Non-interactive by default (generates `ITR-2` tabs when `--form` is omitted).
+Generate a starter `.xlsx` workbook tailored to an ITR form (`ITR-1` through `ITR-4`), pre-populated with realistic sample rows and an `Instructions` tab. Intended for **manual Excel entry** (for example, tabs without file importers such as `Presumptive Business`, `Business & Profession`, or `Holdings`), as a **column-header reference**, or for **dry-run testing**. Non-interactive by default (generates `ITR-2` tabs when `--form` is omitted).
+
+> **Note:** If you are importing files via `import`, skip `template` and start directly with `import -o my_itr.xlsx` so sample rows are not mixed into your real data.
 
 | Flag | Default | Description |
 | --- | --- | --- |
@@ -226,13 +237,13 @@ Import one or more files into the canonical multi-sheet Excel format. File types
 ---
 
 ### `convert`
-Process an Excel workbook (or foreign broker CSV/XLSX directly), converting **only Foreign USD sheets** at SBI TT Buying rates and computing INR-native sections untouched. Generates summary sheets, `ITR Overview`, `Rate Metadata`, and optionally an **ITR-1..ITR-4 JSON** file.
+Process an Excel workbook (or foreign broker CSV/XLSX directly), converting **only Foreign USD sheets** at SBI TT Buying rates and computing INR-native sections untouched. Generates summary sheets, `ITR Overview`, and `Rate Metadata`. Run `export` afterwards to generate the portal upload JSON.
 
 | Flag | Default | Description |
 | --- | --- | --- |
 | `-i` | *(required)* | Input `.xlsx` workbook or foreign broker CSV/XLSX file(s) — comma-separated or repeatable |
 | `-o` | `<input>_inr.xlsx` | Output Excel workbook path |
-| `--rule115` | `false` | Use ITR Rule 115 (last day of preceding month) for Foreign `Transactions`, `Dividends`, and generic mode |
+| `--rule115` | `false` | Use ITR Rule 115 (last day of preceding month) for `Foreign source of Income (FSI)` and generic mode |
 | `--rates-file` | *(empty)* | Local SBI USD rates CSV path (offline mode; supports `sbi-fx-ratekeeper` or simple `Date,Rate` CSV) |
 | `--rates-url` | `sahilgupta/sbi-fx-ratekeeper` raw URL | Override download URL for SBI USD rates CSV |
 | `--cache-dir` | `~/.cache/incometax-tool` | Override directory for cached SBI rates CSV |
@@ -245,9 +256,6 @@ Process an Excel workbook (or foreign broker CSV/XLSX directly), converting **on
 | `--usd-cols` | *(auto)* | Comma-separated USD column headers for generic mode |
 | `--cy` | `0` (all years) | Filter `Schedule FA Summary` dividends/sale proceeds to this calendar year (e.g. `2025`) |
 | `--values-only` | `false` | Write static rounded numbers instead of live Excel formulas |
-| `--out-json` | *(empty)* | Also export an ITR-1..ITR-4 JSON file to this path |
-| `--base-json` | *(empty)* | Base portal Pre-filled JSON to patch when exporting `--out-json` |
-| `--ay` | *(current AY)* | Assessment Year (e.g. `AY2026-2027`, `2026-27`, `2026`) |
 | `--form` | `auto` | Target ITR form: `auto`, `ITR-1`, `ITR-2`, `ITR-3`, `ITR-4` (warns if ineligible) |
 | `--interactive` | `false` | Launch interactive questionnaire to pick the ITR form |
 
@@ -255,15 +263,41 @@ Process an Excel workbook (or foreign broker CSV/XLSX directly), converting **on
 # Convert with Rule 115 and offline rates CSV
 ./incometax-tool convert -i my_itr.xlsx -o my_itr_r115.xlsx --rule115 --rates-file testdata/sbi_usd_sample.csv
 
-# Filter Schedule FA dividends/sales to calendar year 2025 and export ITR-2 JSON
-./incometax-tool convert -i my_itr.xlsx -o my_itr_out.xlsx --cy 2025 --base-json prefill.json --out-json itr2.json --ay AY2026-2027
+# Filter Schedule FA summary dividends/sales to calendar year 2025
+./incometax-tool convert -i my_itr.xlsx -o my_itr_out.xlsx --cy 2025
 
 # Run only specific sections
 ./incometax-tool convert -i my_itr.xlsx -o divs_only.xlsx --sections foreign-dividends
+```
+
+---
+
+### `export`
+Generate a portal-uploadable **ITR-1..ITR-4 JSON** file completely **offline** (never fetches or loads SBI FX rates) from an Excel workbook.
+
+- For workbooks containing **Foreign USD FX sheets** (`Foreign source of Income (FSI)`, `Foreign Assets (FA)`), `export` strictly requires the workbook produced by `incometax-tool convert` (reusing the converted SBI TT Buying rates already present in the workbook, and returning an error if any FX sheet has not been converted yet).
+- For **INR-only workbooks** (`ITR-1`, `ITR-4`, or workbooks with only `Salary`, `Other Sources`, `Indian Capital Gains`, `Presumptive Business`, or `Business & Profession`), `export` works on either a converted workbook or an imported workbook directly.
+
+| Flag | Default | Description |
+| --- | --- | --- |
+| `-i` | *(required)* | Input `.xlsx` workbook (already converted via `convert` if foreign USD sheets are present) |
+| `-o` | `<input>.json` | Output ITR-1..ITR-4 JSON file path |
+| `--base-json` | *(empty)* | Base portal Pre-filled JSON to patch (preserves personal details, bank accounts, and untouched schedules) |
+| `--ay` | *(current AY)* | Assessment Year (e.g. `AY2026-2027`, `2026-27`, `2026`) |
+| `--form` | `auto` | Target ITR form: `auto`, `ITR-1`, `ITR-2`, `ITR-3`, `ITR-4` (warns if ineligible) |
+| `--interactive` | `false` | Launch interactive questionnaire to pick the ITR form |
+| `--cy` | `0` (all years) | Filter `ScheduleFA` dividends/sale proceeds to this calendar year (e.g. `2025`) |
+| `--sections` | *(all active)* | Comma-separated section IDs to include in the JSON export |
+| `--config` | *(empty)* | JSON config file mapping custom sheet names and column headers |
+
+```bash
+# Patch a portal Pre-filled JSON from a converted ITR-2 workbook
+./incometax-tool export -i my_itr_computed.xlsx -o itr2_upload.json \
+  --base-json prefill.json --ay AY2026-2027 --cy 2025
 
 # Export ITR-4 JSON explicitly (or use --interactive to choose the form)
-./incometax-tool convert -i itr4_input.xlsx -o itr4_out.xlsx --form ITR-4 --out-json itr4.json --ay AY2026-2027
-./incometax-tool convert -i my_itr.xlsx -o my_itr_out.xlsx --interactive --out-json itr_out.json
+./incometax-tool export -i itr4_out.xlsx -o itr4.json --form ITR-4 --ay AY2026-2027
+./incometax-tool export -i my_itr_computed.xlsx -o itr_out.json --interactive
 ```
 
 ---
@@ -282,7 +316,7 @@ Run completely offline verification on an **ITR-1..ITR-4 JSON** file: checks Ass
 | `--form` | `auto` | Expected ITR form: `auto`, `ITR-1`, `ITR-2`, `ITR-3`, `ITR-4` |
 | `--ay` | *(current AY)* | Assessment Year (`AY2026-2027`, `2026-27`, `2026`). Automatically defaults to current AY based on today's date (Apr 1 – Mar 31) |
 | `--workbook` | *(empty)* | Optional computed `.xlsx` workbook to reconcile totals against `ITR Overview` |
-| `--schema` | *(auto-cache)* | Optional official CBDT ITR JSON Schema file (also auto-loaded from `~/.cache/incometax-tool/schemas/<ITR1|ITR2|ITR3|ITR4>_<YYYY-YY>.json`) |
+| `--schema` | *(auto-discover)* | Optional official CBDT ITR JSON Schema file. If omitted, automatically checks `schemas/<YYYY-YY>/<ITR1\|ITR2\|ITR3\|ITR4>_<YYYY-YY>.json` (working directory or executable directory) and `~/.cache/incometax-tool/schemas/<ITR1\|ITR2\|ITR3\|ITR4>_<YYYY-YY>.json`. See [schemas/README.md](schemas/README.md). |
 
 ```bash
 # Uses current Assessment Year automatically
@@ -347,7 +381,9 @@ Download SBI TT Buying rates (`TT BR`) for the current (or specified) Indian Fin
 ---
 
 ### `form44`
-Generate **Form 44** (**Rule 76, Income-tax Rules, 2026**) Foreign Tax Credit (**Part B**) and Foreign Tax Refund (**Part C**) Excel sheets & JSON from foreign broker CSV/XLSX exports (E\*TRADE, Fidelity, Charles Schwab, Morgan Stanley / Shareworks, Form 1042-S, generic CSV/XLSX) or directly from an `incometax-tool` `.xlsx` workbook (`Dividends` and `Transactions` tabs). Uses **Rule 76 preceding-month-end SBI TTBR** rates and DTAA treaty caps.
+Generate **Form 44** (**Rule 76, Income-tax Rules, 2026**) Foreign Tax Credit (**Part B**) and Foreign Tax Refund (**Part C**) Excel sheets & JSON from foreign broker CSV/XLSX exports (E\*TRADE, Fidelity, Charles Schwab, Morgan Stanley / Shareworks, Form 1042-S CSV/XLSX, generic CSV/XLSX) or directly from an `incometax-tool` `.xlsx` workbook (`Dividends` and `Transactions` tabs). Uses **Rule 76 preceding-month-end SBI TTBR** rates and DTAA treaty caps.
+
+> **Note (Form 1042-S PDFs):** `form44` only parses **`.csv` and `.xlsx`** files — it does **not** parse `.pdf` files directly. If you only have a Form 1042-S PDF, either enter the figures into a CSV/XLSX (use `--init-template form44_input.xlsx` for a starter sheet) or point `form44` at your existing ITR workbook via `--workbook my_itr.xlsx`.
 
 | Flag | Default | Description |
 | --- | --- | --- |
@@ -386,40 +422,38 @@ Generate **Form 44** (**Rule 76, Income-tax Rules, 2026**) Foreign Tax Credit (*
 
 Run `./incometax-tool template -o input_template.xlsx` (or pass `--form ITR-1|ITR-2|ITR-3|ITR-4`) to generate a styled workbook tailored to your form, plus an `Instructions` tab:
 
-- **`ITR-1`:** Sheets 4–6 (`Salary`, `Other Sources`, `Indian Capital Gains`)
-- **`ITR-2`** *(default)*: Sheets 1–6 (`Transactions`, `Dividends`, `Holdings`, `Salary`, `Other Sources`, `Indian Capital Gains`)
-- **`ITR-3`:** Sheets 1–6 & 8 (`ITR-2` sheets + `Business & Profession`)
-- **`ITR-4`:** Sheets 4–7 (`Salary`, `Other Sources`, `Presumptive Business`, `Indian Capital Gains`)
+- **`ITR-1`:** `Salary`, `Other Sources`, `Indian Capital Gains`
+- **`ITR-2`** *(default)*: `Transactions`, `Foreign source of Income (FSI)`, `Foreign Assets (FA)`, `Salary`, `House Property`, `Other Sources`, `Indian Capital Gains`, `Property & Other CG (112)`, `VDA (Crypto & NFTs)`, `Chapter VI-A Deductions`, `Exempt Income (EI)`, `Assets & Liabilities (AL)`, `Carry Forward Losses (CFL)`, `Tax Payments (IT)`
+- **`ITR-3`:** All `ITR-2` sheets + `Business & Profession`
+- **`ITR-4`:** `Salary`, `Other Sources`, `Presumptive Business`, `Indian Capital Gains`
 
-### 1. `Transactions` (`USD → INR`)
-Leave `Gross Amount (USD)` or `Net Amount (USD)` blank to auto-compute from `Quantity × Price (USD)` and `Fees (USD)`.
+### 1. `Transactions` (`USD`, no FX conversion)
+Recorded in USD for reference (SBI TT Buying rate conversion is applied only to `Foreign Assets (FA)` and `Foreign source of Income (FSI)`). Leave `Gross Amount (USD)` or `Net Amount (USD)` blank to auto-compute from `Quantity × Price (USD)` and `Fees (USD)`.
 
 | Date | Type | Symbol | Entity Name | Country | Quantity | Price (USD) | Gross Amount (USD) | Fees (USD) | Net Amount (USD) | Notes |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | `2024-05-15` | `RSU VEST` | `AAPL` | Apple Inc. | United States | `10` | `189.72` | `1897.20` | `0.00` | `1897.20` | Q2 RSU vest |
-| `2024-06-15` | `BUY` | `MSFT` | Microsoft Corporation | United States | `5` | `442.57` | `2212.85` | `1.50` | `2214.35` | Weekend fallback demo |
+| `2024-06-15` | `BUY` | `MSFT` | Microsoft Corporation | United States | `5` | `442.57` | `2212.85` | `1.50` | `2214.35` | Sample buy |
 | `2024-11-15` | `SELL` | `AAPL` | Apple Inc. | United States | `4` | `225.00` | `900.00` | `2.25` | `897.75` | Partial sale |
 
-*Added automatically on `convert`:* `Rate Target Date`, `SBI Rate Date`, `SBI TT Buy Rate`, `Gross Amount (INR)`, `Fees (INR)`, `Net Amount (INR)`.
-
-### 2. `Dividends` (`USD → INR`)
+### 2. `Foreign source of Income (FSI)` (`USD → INR`)
 Leave **`Tax Withheld (USD)`** and **`Net Dividend (USD)`** blank to automatically calculate **25% tax withheld** and **75% net dividend** (as live Excel formulas). Explicit values (including `0` or treaty rates like `15%`) are preserved.
 
-| Date | Symbol | Entity Name | Country | Gross Dividend (USD) | Tax Withheld (USD) | Net Dividend (USD) | Notes |
-| --- | --- | --- | --- | --- | --- | --- | --- |
-| `2024-05-15` | `AAPL` | Apple Inc. | United States | `25.00` | *(blank → `6.25`)* | *(blank → `18.75`)* | Q1 FY24-25 |
-| `2024-09-12` | `MSFT` | Microsoft Corporation | United States | `37.50` | *(blank → `9.38`)* | *(blank → `28.12`)* | Q2 FY24-25 |
-| `2024-12-12` | `MSFT` | Microsoft Corporation | United States | `41.50` | `10.38` | `31.12` | Explicit values preserved |
+| Date | Symbol | Entity Name | Country | Country Code | Taxpayer ID (TIN) | Income Head | DTAA Article | Gross Dividend (USD) | Tax Withheld (USD) | Net Dividend (USD) | Notes |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| `2024-05-15` | `AAPL` | Apple Inc. | United States | `2` | | `OS` | `Article 10(2)` | `25.00` | *(blank → `6.25`)* | *(blank → `18.75`)* | Q1 FY24-25 |
+| `2024-09-12` | `MSFT` | Microsoft Corporation | United States | `2` | | `OS` | `Article 10(2)` | `37.50` | *(blank → `9.38`)* | *(blank → `28.12`)* | Q2 FY24-25 |
+| `2024-12-12` | `MSFT` | Microsoft Corporation | United States | `2` | | `OS` | `Article 10(2)` | `41.50` | `10.38` | `31.12` | Explicit values preserved |
 
 *Added automatically on `convert`:* `Rate Target Date`, `SBI Rate Date`, `SBI TT Buy Rate`, `Gross Dividend (INR)`, `Tax Withheld (INR)`, `Net Dividend (INR)`.
 
-### 3. `Holdings` (`USD → INR` — Schedule FA Table A3)
-Always uses **exact-date** SBI TT Buying rates (prior business day fallback), even when `--rule115` is passed. Leave `Gross Dividends Paid (USD)` and `Gross Sale Proceeds (USD)` blank to auto-sum from the `Dividends` and `Transactions` sheets.
+### 3. `Foreign Assets (FA)` (`USD → INR` — Schedule FA Table A1 / A3)
+Always uses **exact-date** SBI TT Buying rates (prior business day fallback), even when `--rule115` is passed. Includes Schedule FA JSON fields (`ZIP Code`, `Country Code`, `Owner Status`, `Foreign Account Number`). Leave `Gross Dividends Paid (USD)` blank to auto-sum from `Foreign source of Income (FSI)`.
 
-| Symbol | Entity Name | Entity Address | Country | Nature of Interest | Date of Acquisition | Initial Value (USD) | Peak Date | Peak Value (USD) | Closing Date | Closing Value (USD) | Gross Dividends Paid (USD) | Gross Sale Proceeds (USD) |
-| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| `AAPL` | Apple Inc. | One Apple Park Way, Cupertino, CA 95014 | United States | Direct (Equity Shares) | `2024-05-15` | `1897.20` | `2024-12-31` | `1502.52` | `2024-12-31` | `1502.52` | *(auto)* | *(auto)* |
-| `MSFT` | Microsoft Corporation | One Microsoft Way, Redmond, WA 98052 | United States | Direct (Equity Shares) | `2024-06-15` | `2212.85` | `2024-07-31` | `2091.75` | `2024-12-31` | `2107.50` | *(auto)* | *(auto)* |
+| Symbol | Entity Name | Entity Address | ZIP Code | Country | Country Code | Nature of Interest | Owner Status | Foreign Account Number | Date of Acquisition | Initial Value (USD) | Peak Date | Peak Value (USD) | Closing Date | Closing Value (USD) | Gross Dividends Paid (USD) | Gross Sale Proceeds (USD) |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| `AAPL` | Apple Inc. | One Apple Park Way, Cupertino, CA | `95014` | United States | `2` | Direct (Equity Shares) | `OWNER` | | `2024-05-15` | `1897.20` | `2024-12-31` | `1502.52` | `2024-12-31` | `1502.52` | *(auto)* | |
+| `MSFT` | Microsoft Corporation | One Microsoft Way, Redmond, WA | `98052` | United States | `2` | Direct (Equity Shares) | `OWNER` | | `2024-06-15` | `2212.85` | `2024-07-31` | `2091.75` | `2024-12-31` | `2107.50` | *(auto)* | |
 
 ### 4. `Salary` (`INR`, no FX)
 | Source | Employer Name | Employer TAN | Financial Year | Gross Salary 17(1) (INR) | Perquisites 17(2) (INR) | Profits in Lieu 17(3) (INR) | Exemptions Sec 10 (INR) | Standard Deduction 16(ia) (INR) | Entertainment Allow. 16(ii) (INR) | Professional Tax 16(iii) (INR) | Chapter VI-A Deductions (INR) | TDS Deducted 192 (INR) | Notes |
@@ -434,7 +468,7 @@ Always uses **exact-date** SBI TT Buying rates (prior business day fallback), ev
 | `Manual` | Savings Interest | HDFC Bank | | | `2025-03-31` | `12500.00` | `0.00` | `0.00` | Below TDS threshold |
 | `Form 26AS` | Term Deposit / FD Interest | State Bank of India | `MUMS12345A` | `194A` | `2025-03-31` | `48000.00` | `4800.00` | `4800.00` | Imported from 26AS |
 
-### 6. `Indian Capital Gains` (`INR`, no FX)
+### 6. `Indian Capital Gains` (`INR`, no FX — Equity & Mutual Funds, Sec 111A / 112A)
 | Asset Type | Symbol / Scheme Name | ISIN | Quantity | Buy Date | Sell Date | Buy Value (INR) | Sell Value (INR) | Expenses (INR) | FMV 31-Jan-2018 (INR) | Realized Gain/Loss (INR) | Gain Type | Broker | Notes |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | `Indian Equity` | `RELIANCE` | `INE002A01018` | `10` | `2024-02-10` | `2024-09-15` | `28000.00` | `31500.00` | `45.00` | `0.00` | `3455.00` | | Zerodha | STCG 111A (post 23-Jul-2024) |
@@ -443,7 +477,27 @@ Always uses **exact-date** SBI TT Buying rates (prior business day fallback), ev
 
 *Added automatically on `convert`:* `Holding Days`, `Effective Cost (INR)`, `Computed Gain/Loss (INR)`, `Tax Category`, `Budget 2024 Period`.
 
-### 7. `Presumptive Business` (`INR`, no FX — ITR-4)
+### 7. `Property & Other CG (112)` (`INR`, no FX — Real Estate, Gold, Unlisted Assets, Sec 112)
+Leave `Indexed Cost (INR)` blank to auto-apply the official CBDT Cost Inflation Index (CII, FY 2001-02 = `100` through FY 2026-27 = `384`). For Land/Building, Sec `50C` automatically adopts `Stamp Duty Value (INR)` when it exceeds `110%` of `Sale Consideration (INR)`, and compares `12.5%` without indexation vs `20%` with indexation for properties acquired before `23-Jul-2024` (Sec `112` proviso).
+
+| Asset Type | Asset Description | Date of Acquisition | Date of Sale | Sale Consideration (INR) | Stamp Duty Value (INR) | Cost of Acquisition (INR) | Cost of Improvement (INR) | Transfer Expenses (INR) | Indexed Cost (INR) | Exemption Section | Exemption Claimed (INR) | Buyer Name | Buyer PAN | Property Address | Notes |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| `Land / Building` | 3BHK Flat, Whitefield, Bengaluru | `2018-05-10` | `2024-11-20` | `12000000.00` | `12200000.00` | `6500000.00` | `500000.00` | `120000.00` | *(auto CII)* | `54EC` | `0.00` | Rahul Verma | `ABCDE1234F` | Whitefield, Bengaluru, KA 560066 | Compares 12.5% vs 20% indexed |
+| `Gold / Jewellery` | Physical Gold Coins (50g) | `2021-10-15` | `2024-09-10` | `380000.00` | `0.00` | `240000.00` | `0.00` | `2000.00` | *(auto)* | | `0.00` | | | | LTCG u/s 112 @ 12.5% |
+
+*Added automatically on `convert`:* `Holding Days`, `Effective FVC 50C (INR)`, `Computed Indexed Cost (INR)`, `Net Gain Without Indexation (INR)`, `Net Gain With Indexation (INR)`, `Taxable Gain (INR)`, `Tax Category`, `Budget 2024 Period`, `Recommended Tax Option`.
+
+### 8. `VDA (Crypto & NFTs)` (`INR`, no FX — Schedule VDA, Sec 115BBH & 194S)
+Captures Bitcoin, Ethereum, NFTs, and other Virtual Digital Assets. Only `Cost of Acquisition (INR)` is deductible; losses on any VDA transfer are clamped to `₹0` taxable income (`=MAX(0, RawGain)`) per **Sec `115BBH(2)(b)`** (no set-off or carry-forward).
+
+| Asset / Token | Asset Description | Exchange / Wallet | Quantity | Date of Acquisition | Date of Transfer | Head of Income | Cost of Acquisition (INR) | Sale Consideration (INR) | TDS Deducted 194S (INR) | Notes |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| `BTC` | Bitcoin | CoinDCX | `0.05` | `2023-06-15` | `2024-11-10` | `Capital Gains` | `120000.00` | `325000.00` | `3250.00` | 30% flat tax u/s 115BBH |
+| `ETH` | Ethereum | CoinDCX | `0.5` | `2024-03-10` | `2024-08-25` | `Capital Gains` | `145000.00` | `115000.00` | `1150.00` | Loss disallowed u/s 115BBH(2)(b) |
+
+*Added automatically on `convert`:* `Holding Days`, `Raw Gain/Loss (INR)`, `Taxable VDA Income (INR)`, `Tax @ 30% u/s 115BBH (INR)`.
+
+### 9. `Presumptive Business` (`INR`, no FX — ITR-4)
 Leave `Declared Presumptive Income (INR)` blank to auto-apply statutory floors (`6%` digital / `8%` cash for Sec `44AD`; `50%` for Sec `44ADA`).
 
 | Section | Business / Profession Name | Nature of Business | Digital Receipts (INR) | Cash / Non-Digital Receipts (INR) | Declared Presumptive Income (INR) | TDS Deducted (INR) | Notes |
@@ -453,7 +507,7 @@ Leave `Declared Presumptive Income (INR)` blank to auto-apply statutory floors (
 
 *Added automatically on `convert`:* `Total Turnover / Receipts (INR)`, `Min Statutory Income (INR)`, `Taxable Presumptive Income (INR)`.
 
-### 8. `Business & Profession` (`INR`, no FX — ITR-3)
+### 10. `Business & Profession` (`INR`, no FX — ITR-3)
 | Business / Profession Name | Nature of Business | Gross Receipts / Turnover (INR) | Direct Expenses (INR) | Operating Expenses (INR) | Depreciation (INR) | TDS Deducted (INR) | Notes |
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | Proprietary Consulting | IT Services (Regular Books) | `3500000.00` | `400000.00` | `350000.00` | `120000.00` | `350000.00` | P&L summary |
@@ -496,9 +550,11 @@ Rows with empty or `0` TT Buy rates are skipped automatically so prior-business-
 | Sheet | Contents |
 | --- | --- |
 | `Dividend Summary` | Schedule OS 5-period advance-tax buckets by FY + Schedule FSI / Form 67 totals by FY, Country, and Entity |
-| `Schedule FA Summary` | Table A3 valuations (Initial/Peak/Closing INR) with auto-aggregated dividends & sale proceeds (or derived summary if `Holdings` is absent) |
+| `Schedule FA Summary` | Table A3 valuations (Initial/Peak/Closing INR) with auto-aggregated dividends (or derived summary if `Foreign Assets (FA)` is absent) |
 | `Other Sources Summary` | Category breakdown (Savings, FD, Dividends, TDS) + Sec 80TTA ₹10,000 Old Regime reference |
-| `Capital Gains Summary` | Totals by Tax Category & Budget 2024 period (with rate references) + breakdown by Asset Type |
+| `Capital Gains Summary` | Totals by Tax Category & Budget 2024 period (Sec 111A/112A equity & MF) + breakdown by Asset Type |
+| `Sec 112 CG Summary` | Section 112 totals for Property/Real Estate, Gold, Unlisted Shares & Other Assets (with Sec 50C FVC & exemptions) |
+| `VDA Summary` | Per-token Virtual Digital Assets summary showing disallowed losses u/s 115BBH(2)(b), taxable VDA income, 30% tax & 194S TDS |
 | `ITR Overview` | Consolidated roll-up of key INR metrics across every active section |
 | `Rate Metadata` | Generation timestamp, broker adapter, FX mode, dataset range, skipped rows, warnings, and weekend/holiday fallback audit log |
 
@@ -507,14 +563,14 @@ Rows with empty or `0` TT Buy rates are skipped automatically so prior-business-
 ## Built-in Tax Rules & Safeguards
 
 - **Foreign Dividend 25% / 75% Default:** Blank `Tax Withheld (USD)` and `Net Dividend (USD)` auto-populate as 25% and 75% of `Gross Dividend (USD)`. Explicit values (including `0`) are never overwritten.
-- **SBI TT Rate Rules:** Exact transaction date by default, or last day of the preceding month with `--rule115` (both fall back up to 15 days to the latest prior business day). `Holdings` valuations always use exact-date rates.
+- **SBI TT Rate Rules:** Applied only to `Foreign Assets (FA)` and `Foreign source of Income (FSI)` (plus generic mode). Exact transaction date by default, or last day of the preceding month with `--rule115` (both fall back up to 15 days to the latest prior business day). `Foreign Assets (FA)` valuations always use exact-date rates.
 - **No Double-Counting:**
   - Form 12BA is reconciled into matching Form 16 / ITR Pre-fill JSON records instead of doubling Sec `17(2)`.
   - AIS JSON salary rows reconcile into matching Form 16 / ITR Pre-fill JSON records.
   - AIS JSON deduplicates overlapping `SFT-016` + `TDS-194A` (and `SFT-015` + `TDS-194`) rows for the same payer and amount.
   - Form 26AS (PDF & caret text) emits detail rows instead of also summing deductor totals, and routes Sec `192` salary out of `Other Sources`.
   - ITR Pre-fill JSON emits only excess `ScheduleOS` FD interest / dividends beyond `TDSonOthThanSals`.
-- **Budget 2024 & Sec 112A:** Splits Indian Equity/MF gains across `Before 23-Jul-2024` vs `On/After 23-Jul-2024`, applies Sec 112A grandfathering (`max(Buy, min(FMV_31Jan2018, Sell))`) for pre-`01-Feb-2018` equity/equity MF purchases, and treats Debt MFs bought on/after `01-Apr-2023` (Sec 50AA) as `STCG Slab`.
+- **Budget 2024, Sec 112A, Sec 112 & VDA (Sec 115BBH):** Splits Indian Equity/MF gains across `Before 23-Jul-2024` vs `On/After 23-Jul-2024`, applies Sec 112A grandfathering (`max(Buy, min(FMV_31Jan2018, Sell))`) for pre-`01-Feb-2018` equity/equity MF purchases, treats Debt MFs bought on/after `01-Apr-2023` (Sec 50AA) as `STCG Slab`, applies Sec `50C` 10% safe harbour & CBDT CII indexation (`12.5%` vs `20%` Sec `112` proviso comparison) for Property/Other Assets, and enforces flat `30%` tax with no loss set-off (`Sec 115BBH(2)(b)`) for Virtual Digital Assets.
 - **ITR-1..ITR-4 Eligibility & Form Safeguards:** Enforces AY 2025-26 / AY 2026-27 limits (₹50 lakh total income cap and ₹1.25 lakh Sec `112A` LTCG allowance for `ITR-1` / `ITR-4`; Sec `44AD` `6%`/`8%` up to ₹3 Cr and Sec `44ADA` `50%` up to ₹75 lakh statutory floors for `ITR-4`), and prints warnings when an explicit `--form` override conflicts with detected data.
 - **Legacy `.xls` & Encrypted AIS:** Both return actionable error messages (save `.xls` as `.xlsx`/`.csv`; export unencrypted AIS JSON/PDF).
 - **Portal Submission Note:** Always open generated **ITR-1..ITR-4 JSON** files in the official CBDT ITR Offline Utility / e-Filing portal to compute final `PartB_TTI` tax & interest and complete `Verification` before filing. Remember to file **Form 67** before submitting **ITR-2 or ITR-3** if claiming Foreign Tax Credit.

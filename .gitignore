@@ -2,6 +2,7 @@
 # https://github.com/github/gitignore/blob/main/community/Golang/Go.AllowList.gitignore
 #
 # Binaries for programs and plugins
+/incometax-tool
 *.exe
 *.exe~
 *.dll
@@ -28,6 +29,14 @@ go.work.sum
 
 # env file
 .env
+
+# Generated Excel workbooks and JSON outputs (keep test fixtures & CBDT schemas)
+*.xlsx
+*.xlsm
+*.xls
+*.json
+!testdata/**/*.json
+!schemas/**/*.json
 
 # Editor/IDE
 # .idea/

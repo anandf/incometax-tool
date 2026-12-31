@@ -158,11 +158,47 @@ func (v *schemaValidator) validate(val any, schema map[string]any, path string, 
 		}
 
 	case float64:
-		if minVal, ok := numVal(schema["minimum"]); ok && x < minVal {
-			v.addError(path, fmt.Sprintf("value %v is less than minimum %v", x, minVal))
+		if minVal, ok := numVal(schema["minimum"]); ok {
+			if excl, isBool := schema["exclusiveMinimum"].(bool); isBool && excl {
+				if x <= minVal {
+					v.addError(path, fmt.Sprintf("value %v must be greater than %v", x, minVal))
+				}
+			} else if x < minVal {
+				v.addError(path, fmt.Sprintf("value %v is less than minimum %v", x, minVal))
+			}
 		}
-		if maxVal, ok := numVal(schema["maximum"]); ok && x > maxVal {
-			v.addError(path, fmt.Sprintf("value %v exceeds maximum %v", x, maxVal))
+		if exclMin, ok := numVal(schema["exclusiveMinimum"]); ok {
+			if _, isBool := schema["exclusiveMinimum"].(bool); !isBool && x <= exclMin {
+				v.addError(path, fmt.Sprintf("value %v must be greater than %v", x, exclMin))
+			}
+		}
+		if maxVal, ok := numVal(schema["maximum"]); ok {
+			if excl, isBool := schema["exclusiveMaximum"].(bool); isBool && excl {
+				if x >= maxVal {
+					v.addError(path, fmt.Sprintf("value %v must be less than %v", x, maxVal))
+				}
+			} else if x > maxVal {
+				v.addError(path, fmt.Sprintf("value %v exceeds maximum %v", x, maxVal))
+			}
+		}
+		if exclMax, ok := numVal(schema["exclusiveMaximum"]); ok {
+			if _, isBool := schema["exclusiveMaximum"].(bool); !isBool && x >= exclMax {
+				v.addError(path, fmt.Sprintf("value %v must be less than %v", x, exclMax))
+			}
+		}
+		if mult, ok := numVal(schema["multipleOf"]); ok && mult > 0 {
+			rem := math.Mod(math.Abs(x), mult)
+			if rem > 1e-6 && math.Abs(rem-mult) > 1e-6 {
+				v.addError(path, fmt.Sprintf("value %v is not a multiple of %v", x, mult))
+			}
+		}
+		if pat, ok := schema["pattern"].(string); ok {
+			if re, err := regexp.Compile(pat); err == nil {
+				numStr := strconv.FormatFloat(x, 'f', -1, 64)
+				if !re.MatchString(numStr) {
+					v.addError(path, fmt.Sprintf("numeric value %q does not match pattern %q", numStr, pat))
+				}
+			}
 		}
 
 	case []any:

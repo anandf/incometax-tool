@@ -6,6 +6,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/xuri/excelize/v2"
 )
 
 func TestRecommend_DecisionMatrix(t *testing.T) {
@@ -116,5 +118,72 @@ PART B - Details of Tax Collected at Source
 	recPF, err := InferFromFiles([]string{filepath.Join("..", "..", "testdata", "itr_prefill_sample.json")}, "")
 	if err != nil || recPF.Form != ITR1 {
 		t.Fatalf("Infer prefill = %+v, err=%v", recPF, err)
+	}
+
+	// 5. Excel workbook with Section 112 Property sheet -> ITR-2.
+	p112 := filepath.Join(tmp, "sec112.xlsx")
+	f112 := excelize.NewFile()
+	_ = f112.SetSheetName("Sheet1", "Property & Other CG (112)")
+	_ = f112.SetCellValue("Property & Other CG (112)", "A1", "Asset Type")
+	_ = f112.SetCellValue("Property & Other CG (112)", "B1", "Asset Description")
+	_ = f112.SetCellValue("Property & Other CG (112)", "C1", "Sale Consideration (INR)")
+	_ = f112.SetCellValue("Property & Other CG (112)", "D1", "Cost of Acquisition (INR)")
+	_ = f112.SetCellValue("Property & Other CG (112)", "A2", "Land / Building")
+	_ = f112.SetCellValue("Property & Other CG (112)", "B2", "Flat")
+	_ = f112.SetCellValue("Property & Other CG (112)", "C2", 5000000)
+	_ = f112.SetCellValue("Property & Other CG (112)", "D2", 3000000)
+	_ = f112.SaveAs(p112)
+	_ = f112.Close()
+	rec112, err := InferFromFiles([]string{p112}, "")
+	if err != nil || rec112.Form != ITR2 {
+		t.Fatalf("Infer Sec 112 XLSX = %+v, err=%v", rec112, err)
+	}
+
+	// 6. Excel workbook with VDA sheet (Capital Gains -> ITR-2; Business Income -> ITR-3).
+	pVDA2 := filepath.Join(tmp, "vda_cg.xlsx")
+	fVDA2 := excelize.NewFile()
+	_ = fVDA2.SetSheetName("Sheet1", "VDA (Crypto & NFTs)")
+	_ = fVDA2.SetCellValue("VDA (Crypto & NFTs)", "A1", "Asset / Token")
+	_ = fVDA2.SetCellValue("VDA (Crypto & NFTs)", "B1", "Head of Income")
+	_ = fVDA2.SetCellValue("VDA (Crypto & NFTs)", "C1", "Cost of Acquisition (INR)")
+	_ = fVDA2.SetCellValue("VDA (Crypto & NFTs)", "D1", "Sale Consideration (INR)")
+	_ = fVDA2.SetCellValue("VDA (Crypto & NFTs)", "A2", "BTC")
+	_ = fVDA2.SetCellValue("VDA (Crypto & NFTs)", "B2", "Capital Gains")
+	_ = fVDA2.SetCellValue("VDA (Crypto & NFTs)", "C2", 100000)
+	_ = fVDA2.SetCellValue("VDA (Crypto & NFTs)", "D2", 250000)
+	_ = fVDA2.SaveAs(pVDA2)
+	_ = fVDA2.Close()
+	recVDA2, err := InferFromFiles([]string{pVDA2}, "")
+	if err != nil || recVDA2.Form != ITR2 {
+		t.Fatalf("Infer VDA Capital Gains XLSX = %+v, err=%v", recVDA2, err)
+	}
+
+	pVDA3 := filepath.Join(tmp, "vda_biz.xlsx")
+	fVDA3 := excelize.NewFile()
+	_ = fVDA3.SetSheetName("Sheet1", "VDA (Crypto & NFTs)")
+	_ = fVDA3.SetCellValue("VDA (Crypto & NFTs)", "A1", "Asset / Token")
+	_ = fVDA3.SetCellValue("VDA (Crypto & NFTs)", "B1", "Head of Income")
+	_ = fVDA3.SetCellValue("VDA (Crypto & NFTs)", "A2", "BTC")
+	_ = fVDA3.SetCellValue("VDA (Crypto & NFTs)", "B2", "Business Income")
+	_ = fVDA3.SaveAs(pVDA3)
+	_ = fVDA3.Close()
+	recVDA3, err := InferFromFiles([]string{pVDA3}, "")
+	if err != nil || recVDA3.Form != ITR3 {
+		t.Fatalf("Infer VDA Business Income XLSX = %+v, err=%v", recVDA3, err)
+	}
+
+	// 7. Raw CBDT portal Pre-fill JSON (high salary + foreign assets in lastFiledITR) -> ITR-2.
+	pRawPF := filepath.Join(tmp, "raw_portal_prefill.json")
+	rawPF := `{
+  "personalInfo": {"pan": "ABCDE1234F", "filingStatus": {"residentialStatus": "RES"}},
+  "form24q": {"salaries": {"salary": [{"nameOfEmployer": "Acme", "tanOfEmployer": "BLRA12345A", "salarys": {"salary": 6000000, "valueOfPerquisites": 500000}}]}},
+  "lastFiledITR": {"assetOutIndiaFlag": "YES", "scheduleHP": {"propertyDetails": [{"ifLetOut": "L"}, {"ifLetOut": "S"}]}}
+}`
+	if err := os.WriteFile(pRawPF, []byte(rawPF), 0o644); err != nil {
+		t.Fatalf("write raw portal prefill: %v", err)
+	}
+	recRawPF, err := InferFromFiles([]string{pRawPF}, "")
+	if err != nil || recRawPF.Form != ITR2 {
+		t.Fatalf("Infer raw portal prefill = %+v, err=%v", recRawPF, err)
 	}
 }

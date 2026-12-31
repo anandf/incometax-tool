@@ -8,7 +8,7 @@ Guidelines for coding agents working in `incometax-tool`.
 
 - **Foreign assets & dividends (USD → INR):** Converts USD values using historical SBI TT Buying rates (`Exact` transaction date or `--rule115` mode), with weekend/holiday prior-business-day fallback up to 15 days.
 - **Indian tax sections (INR-native):** Imports and processes Form 16/12BA/12B (PDF/TXT), Form 26AS (PDF and TRACES caret-delimited text), ITR Pre-filled JSON, AIS/TIS JSON, and Indian Equity/Mutual Fund XLSX reports without FX conversion.
-- **Output & verification:** Generates Excel workbooks (`.xlsx`) with live formulas (or `--values-only`), optional ITR-1..ITR-4 JSON exports (`--out-json`), and performs offline verification (`verify`) against Assessment Year rules, optional Excel reconciliation (`--workbook`), and optional CBDT JSON Schemas (`--schema`).
+- **Output & verification:** Generates Excel workbooks (`.xlsx`) with live formulas (or `--values-only`) via `convert`, exports portal-ready ITR-1..ITR-4 JSON offline via `export` (reusing converted SBI TT rates without FX lookups), and performs offline verification (`verify`) against Assessment Year rules, optional Excel reconciliation (`--workbook`), and optional CBDT JSON Schemas (`--schema`).
 
 For end-user usage and command examples, see [README.md](README.md). For design details, see [ARCHITECTURE.md](ARCHITECTURE.md).
 
@@ -36,7 +36,7 @@ GOPROXY=off GOSUMDB=off go mod tidy
 
 | Path | Responsibility |
 | --- | --- |
-| [cmd/incometax-tool/main.go](cmd/incometax-tool/main.go) | CLI entrypoint and subcommands: `template`, `wizard`, `detect-form`, `import`, `convert`, `verify`, `brokers`, `sections`, `download-rates`, `fetch-rates`, `lookup`, `form44`. |
+| [cmd/incometax-tool/main.go](cmd/incometax-tool/main.go) | CLI entrypoint and subcommands: `template`, `wizard`, `detect-form`, `import`, `convert`, `export`, `verify`, `brokers`, `sections`, `download-rates`, `fetch-rates`, `lookup`, `form44`. |
 | `cmd/` | `root.go` shared helpers & `Dispatch()`, plus `form44*.go` (Rule 76 Foreign Tax Credit Excel/JSON generator & parsers, stdlib `flag` only). |
 | `internal/model/` | Canonical data structs shared across brokers, taxdocs, templates, and sections (`model.go`). |
 | `internal/config/` | Sheet names, Excel column header mappings, JSON config overrides, and `NormalizeHeader` (`config.go`). |
@@ -44,17 +44,18 @@ GOPROXY=off GOSUMDB=off go mod tidy
 | `internal/brokers/` | Pluggable foreign broker CSV/XLSX adapters (`morganstanley.go`, `fidelity.go`), registry, auto-detection scoring, and dividend withholding tax pairing (`broker.go`). |
 | `internal/taxdocs/` | Indian INR-native importers: Form 16/12BA/12B (`form16.go`), Form 26AS PDF (`form26as.go`), TRACES `^`-delimited text (`form26as_text.go`), ITR Pre-fill JSON (`itr_prefill.go`), AIS/TIS JSON (`ais_json.go`), Indian Equity/MF XLSX (`indian_investments.go`), PDF extraction (`pdf.go`), and unified import/merge (`importer.go`). |
 | `internal/itrform/` | ITR-1..ITR-4 eligibility definitions (`form.go`), interactive questionnaire (`wizard.go`), and file-based form inference (`infer.go`). |
-| `internal/sections/` | Pluggable workbook section registry (`section.go`) and 8 registered sections: `foreign-transactions`, `foreign-dividends`, `foreign-holdings`, `salary`, `other-sources`, `indian-capital-gains`, `presumptive-business`, `business-profession`. |
+| `internal/sections/` | Pluggable workbook section registry (`section.go`) and 16 registered sections: `foreign-transactions`, `foreign-dividends`, `foreign-holdings`, `salary`, `house-property`, `other-sources`, `indian-capital-gains`, `capital-gains-112`, `vda`, `deductions-via`, `exempt-income`, `assets-liabilities`, `carry-forward-losses`, `presumptive-business`, `tax-payments`, `business-profession`. |
 | `internal/template/` | Form-tailored starter workbook generator (`template.go`), `SectionIDsForForm`, and `WriteImportedWorkbook`. |
-| `internal/processor/` | Workbook orchestration, conditional FX loading, section execution, and `ITR Overview` / fallback reporting (`processor.go`). |
+| `internal/processor/` | Workbook conversion orchestration (`processor.go`: conditional FX loading, section execution, `ITR Overview` / fallback reporting) and offline JSON export (`export.go`: `ExportJSON`). |
 | `internal/itrjson/` | Assessment Year math (`ay.go`), ITR-1..ITR-4 JSON exporter (`exporter.go`), offline JSON Schema subset validator (`schema.go`), and offline verifier (`verifier.go`). |
+| `schemas/` | Bundled official CBDT ITR JSON Schemas per AY (e.g., `schemas/2026-27/ITR2_2026-27.json`), auto-discovered by `verify`. |
 | `testdata/` | Offline fixtures for tests (SBI rates CSV, Morgan Stanley & Fidelity CSVs, Form 16/12BA/26AS samples, TRACES caret text, ITR Pre-fill & AIS JSON samples). |
 
 ## Architectural Invariants
 
 1. **No import cycles:** `internal/sections` must never import `internal/itrform` or `internal/processor`. Keep `internal/itrform/form.go` and `internal/itrform/wizard.go` stdlib-only.
-2. **Strict FX isolation:** Only the 3 foreign sections (`foreign-transactions`, `foreign-dividends`, `foreign-holdings`) return `RequiresFX() == true`. INR-only workbooks (e.g., `ITR-1`, `ITR-4`, or Salary/Other Sources/Indian CG sheets) must process cleanly with `ctx.Store == nil`.
-3. **Schedule FA exact-date rule:** Foreign `Holdings` valuations must always use `sbirates.ModeExactDate`, even when `--rule115` is enabled globally.
+2. **Strict FX isolation:** Only the 2 foreign FX sections (`foreign-dividends` → `Foreign source of Income (FSI)`, `foreign-holdings` → `Foreign Assets (FA)`) return `RequiresFX() == true`. `Transactions` (`foreign-transactions`) and all INR-native sections return `RequiresFX() == false` and must process cleanly with `ctx.Store == nil`.
+3. **Schedule FA exact-date rule:** `Foreign Assets (FA)` valuations must always use `sbirates.ModeExactDate`, even when `--rule115` is enabled globally.
 4. **Foreign dividend 25% / 75% auto-calculation:** `DefaultForeignDividendTaxRate = 0.25`. When `Tax Withheld (USD)` and `Net Dividend (USD)` are blank, auto-compute them as `=ROUND(<gross>*0.25,2)` and `=ROUND(<gross>-<tax>,2)` (or static rounded values when `ValuesOnly: true`). Always preserve explicit numeric values, including `0`.
 5. **Excel date & formula conventions:**
    - Parse dates with `sections.ParseExcelDate` (unambiguous string → raw Excel serial → ambiguous slash/dash fallback).
@@ -71,7 +72,7 @@ GOPROXY=off GOSUMDB=off go mod tidy
 8. **Assessment Year & cache paths:**
    - Default Indian AY runs Apr 1–Mar 31 (Apr–Dec `Y` → `AY Y-(Y+1)`, Jan–Mar `Y` → `AY (Y-1)-Y`).
    - SBI rates cache: `<os.UserCacheDir()>/incometax-tool/SBI_REFERENCE_RATES_USD.csv` (24h TTL, source `sahilgupta/sbi-fx-ratekeeper`).
-   - CBDT schema cache: `<os.UserCacheDir()>/incometax-tool/schemas/<ITR1|ITR2|ITR3|ITR4>_<YYYY-YY>.json`.
+   - CBDT schema resolution: explicit `--schema`, then `schemas/<YYYY-YY>/<ITR1|ITR2|ITR3|ITR4>_<YYYY-YY>.json` (CWD or executable directory), then `<os.UserCacheDir()>/incometax-tool/schemas/<ITR1|ITR2|ITR3|ITR4>_<YYYY-YY>.json`.
 
 ## Extension Checklists
 

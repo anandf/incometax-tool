@@ -32,8 +32,18 @@ func DetectIndianInvestmentsXLSX(path string) bool {
 		// Don't treat our canonical template sheets as an external broker tax report.
 		if norm == config.NormalizeHeader(cfg.TransactionsSheet) ||
 			norm == config.NormalizeHeader(cfg.DividendsSheet) ||
+			norm == config.NormalizeHeader("Dividends") ||
 			norm == config.NormalizeHeader(cfg.HoldingsSheet) ||
-			norm == config.NormalizeHeader(cfg.IndianCGSheet) {
+			norm == config.NormalizeHeader("Holdings") ||
+			norm == config.NormalizeHeader(cfg.HousePropertySheet) ||
+			norm == config.NormalizeHeader(cfg.IndianCGSheet) ||
+			norm == config.NormalizeHeader(cfg.OtherAssetsCGSheet) ||
+			norm == config.NormalizeHeader(cfg.VDASheet) ||
+			norm == config.NormalizeHeader(cfg.DeductionsVIASheet) ||
+			norm == config.NormalizeHeader(cfg.ExemptIncomeSheet) ||
+			norm == config.NormalizeHeader(cfg.AssetsLiabilitiesSheet) ||
+			norm == config.NormalizeHeader(cfg.CarryForwardLossSheet) ||
+			norm == config.NormalizeHeader(cfg.TaxPaymentsSheet) {
 			return false
 		}
 	}
